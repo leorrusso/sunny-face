@@ -1,0 +1,123 @@
+{
+  "name": "Sunny rosto: e-mail (Gmail) → notificação na placa",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": true,
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ],
+          "q": "category:primary -from:me"
+        },
+        "options": {}
+      },
+      "name": "Gmail: e-mail novo na caixa de entrada",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monta o aviso para o rosto da Sunny a partir do e-mail (Gmail Trigger, modo simples ou completo).\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const fromRaw = String(j.From || (j.from && (j.from.text || (j.from.value && j.from.value[0] && (j.from.value[0].name || j.from.value[0].address)))) || '');\n  let name = fromRaw.replace(/<[^>]*>/g, '').replace(/[\"']/g, '').trim();\n  if (!name) name = fromRaw.replace(/[<>]/g, '').trim() || 'E-mail novo';\n  const subject = String(j.Subject || j.subject || '(sem assunto)').trim();\n  const labels = (j.labelIds || j.labels || []).map(l => (typeof l === 'string' ? l : (l.id || l.name || '')));\n  const important = labels.includes('IMPORTANT') || labels.includes('STARRED');\n  out.push({ json: {\n    source: 'email',\n    title: name.slice(0, 60),\n    text: subject.slice(0, 160),\n    ttl_s: 25,\n    priority: important ? 'high' : 'normal',\n    dedup_key: 'gmail:' + (j.id || j.messageId || subject),\n  }});\n}\nreturn out;"
+      },
+      "name": "Montar aviso (remetente + assunto)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "<SERVER_URL>/notify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer <NOTIFY_TOKEN>"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "name": "POST /notify (sunny-face)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Sunny rosto: avisos de e-mail\nGmail Trigger (credencial EXISTENTE \"Gmail account\") a cada minuto, só Caixa de entrada/Principal.\nMonta {source:'email', title: remetente, text: assunto} e faz POST em /notify do sunny-face; a placa pega no próximo poll (≤3 s).\n\nO header usa o **token restrito de notificação** (só cria aviso; não lê nem muda nada). Gerar/trocar: `POST /notify/token` com o token principal.\nNo arquivo do repositório fica o placeholder <NOTIFY_TOKEN>.",
+        "height": 260,
+        "width": 420
+      },
+      "name": "Sticky: o que faz",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ]
+    }
+  ],
+  "connections": {
+    "Gmail: e-mail novo na caixa de entrada": {
+      "main": [
+        [
+          {
+            "node": "Montar aviso (remetente + assunto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar aviso (remetente + assunto)": {
+      "main": [
+        [
+          {
+            "node": "POST /notify (sunny-face)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveDataSuccessExecution": "all"
+  }
+}
