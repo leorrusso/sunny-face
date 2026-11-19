@@ -24,18 +24,18 @@ static constexpr float LSB_PER_G = 8192.f;
 static constexpr uint32_t I2C_HZ = 400000;
 static constexpr int I2C_PORT = 0;
 
-// Chip -> tela (rotacao 0, USB para baixo, olhando o vidro).
-// +Z do QMI8658 sai pela face de cima do encapsulamento. Na pratica desta
-// placa, vidro para cima le az positivo (~+1 g): +Z aponta para fora do vidro,
-// +X para a direita e +Y para o topo da tela (regra da mao direita).
-// A gravidade nas bolas e o oposto do que o acelerometro "sente".
-// Se uma unidade rolar espelhada, troque o sinal destas duas constantes.
-static constexpr float kAxToRight = 1.f;
-static constexpr float kAyToDown = -1.f;
+// Gravidade na tela: +gx puxa para a direita, +gy para baixo (rotacao 0, USB embaixo).
+// 0.8.0 usava gx = -ax e gy = ay. Com o relogio em pe as bolas iam para a
+// DIREITA, nao para baixo: o eixo vertical do chip entrava no X da tela
+// (vetor girado 90° no sentido anti-horario). A foto de lado confirma o
+// mesmo quarto de volta. Correcao: girar o vetor 90° no sentido horario,
+// (gx, gy) = (-gy_antigo, gx_antigo) = (-ay, -ax).
+static constexpr float kGxFromAy = -1.f;
+static constexpr float kGyFromAx = -1.f;
 
 static constexpr float SHAKE_JERK_G = 1.15f;  // |da| entre leituras
 static constexpr uint32_t SHAKE_GAP_MS = 450;
-static constexpr float DEAD_G = 0.028f;
+static constexpr float DEAD_G = 0.012f;  // ~0.7°, so zera ruido com a placa parada
 
 static uint8_t sAddr = 0;
 static bool sOk = false;
@@ -147,11 +147,8 @@ bool Imu::gravity(float& gx, float& gy, bool& shaken) {
   sPz = az;
   sHavePrev = true;
 
-  // Componente que o sensor sente no plano da tela; a bolinha cai para o lado oposto.
-  float sx = kAxToRight * ax;
-  float sy = kAyToDown * ay;
-  gx = -sx;
-  gy = -sy;
+  gx = kGxFromAy * ay;
+  gy = kGyFromAx * ax;
   if (fabsf(gx) < DEAD_G) gx = 0;
   if (fabsf(gy) < DEAD_G) gy = 0;
   sGx = gx;

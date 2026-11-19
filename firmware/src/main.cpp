@@ -27,8 +27,9 @@ static bool seenRxId = false;
 // ---- telas: rosto <-> relogio (arrasto horizontal); bolas no arrasto vertical --
 // userView = o que o Leo escolheu (salvo na NVS), inclusive as bolas (0.8.0).
 // peekUntil = rosto aparece por cima do relogio ou das bolas (recado / reacao).
-// Gesto do tempo: toque parado no RELOGIO. Nao mexe no toque do rosto (reacao),
-// no toque duplo (uso), no toque da notificacao (ack) nem no arrasto horizontal.
+// Gesto do tempo (0.8.1): TOQUE DUPLO parado no RELOGIO. Um toque so nao abre.
+// Nao mexe no toque do rosto (reacao), no toque duplo do rosto (uso), no toque
+// da notificacao (ack) nem no arrasto horizontal.
 // Arrasto vertical (rosto ou relogio) abre as bolas; outro arrasto volta.
 // Na tela de bolas o toque nao reage e nao manda /tap. Com o tempo na tela,
 // outro toque (depois de 500 ms) ou ~20 s volta ao relogio; arrasto so fecha.
@@ -90,6 +91,7 @@ static constexpr uint32_t DOUBLE_TAP_MS = 400;
 static constexpr int DOUBLE_TAP_PX = 60;
 static uint32_t lastTapUp = 0;
 static int lastTapX = 0, lastTapY = 0;
+static View lastTapView = VIEW_FACE;
 static bool dblCandidate = false;
 
 // feedback do pedido de uso
@@ -108,7 +110,7 @@ static void openWeather(uint32_t now) {
     weatherWait = true;
     weatherWaitSince = now ? now : 1;
     Net::queueWeather();
-    Serial.println("[ui] toque no relogio -> tempo");
+    Serial.println("[ui] toque duplo no relogio -> tempo");
   } else {
     weatherWait = false;
     face.failWeather(now);
@@ -216,7 +218,7 @@ static void handleTouch(uint32_t now) {
       maxMove = 0;
       gestStart = gestSeen = readGesture();
       gestChanged = false;
-      dblCandidate = lastTapUp && (now - lastTapUp) <= DOUBLE_TAP_MS &&
+      dblCandidate = lastTapUp && lastTapView == VIEW_FACE && (now - lastTapUp) <= DOUBLE_TAP_MS &&
                      abs(startX - lastTapX) <= DOUBLE_TAP_PX && abs(startY - lastTapY) <= DOUBLE_TAP_PX &&
                      face.view() == VIEW_FACE && touchAllowed() && !face.notifyOn() && !face.weatherOn();
     } else {
@@ -276,7 +278,18 @@ static void handleTouch(uint32_t now) {
         }
         lastTapUp = 0;
       } else if (face.view() == VIEW_WATCH && touchAllowed()) {
-        openWeather(now);
+        // 0.8.1: um toque so no relogio nao abre o tempo (confundia com outros gestos).
+        bool second = lastTapUp && lastTapView == VIEW_WATCH && (now - lastTapUp) <= DOUBLE_TAP_MS &&
+                      abs(touchX - lastTapX) <= DOUBLE_TAP_PX && abs(touchY - lastTapY) <= DOUBLE_TAP_PX;
+        if (second) {
+          lastTapUp = 0;
+          openWeather(now);
+        } else {
+          lastTapUp = now;
+          lastTapX = touchX;
+          lastTapY = touchY;
+          lastTapView = VIEW_WATCH;
+        }
       } else if (face.view() == VIEW_BALLS) {
         lastTapUp = 0;  // toque nas bolas nao reage e nao manda /tap
       } else if (face.view() == VIEW_FACE && touchAllowed()) {
@@ -292,6 +305,7 @@ static void handleTouch(uint32_t now) {
           lastTapUp = now;
           lastTapX = touchX;
           lastTapY = touchY;
+          lastTapView = VIEW_FACE;
         }
       }
     } else {
