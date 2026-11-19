@@ -1,0 +1,413 @@
+// Sunny — rosto fisico (Waveshare ESP32-S3-Touch-LCD-1.28)
+// Mostra a expressao que o servidor manda e reage ao toque.
+#include <Arduino.h>
+#include <time.h>
+#include <Preferences.h>
+#include "display.h"
+#include "face.h"
+#include "net.h"
+#include "mic_placeholder.h"
+#include "ota.h"
+
+static LGFX lcd;
+static Face face;
+
+static constexpr uint32_t FRAME_MS = 33;          // ~30 fps
+static constexpr uint32_t LONG_PRESS_MS = 4000;   // segurar 4 s abre o portal
+
+static uint32_t touchStart = 0;
+static bool touching = false, longFired = false;
+static int touchX = 0, touchY = 0;
+static uint8_t tapCycle = 0;
+
+static FaceConfig liveCfg;  // sticky: comeca nos defaults, so muda campo a campo
+static uint32_t lastRxId = 0;
+static bool seenRxId = false;
+
+// ---- telas: rosto <-> watchface ------------------------------------------
+// userView = o que o Leo escolheu arrastando (salvo na NVS).
+// peekUntil = rosto aparece por cima da watchface (recado novo / reacao remota).
+static View userView = VIEW_FACE;
+static uint32_t peekUntil = 0;
+static String lastText;            // ultimo texto do servidor ja visto
+static bool seenServerView = false;
+static String lastServerView;      // config.view (opcional) — so aplica quando muda
+static int pendingDir = 0;         // direcao da proxima transicao
+
+static constexpr uint32_t PEEK_MAX_MS = 15000;   // recado novo: rosto por ate 15 s
+static constexpr uint32_t PEEK_MIN_MS = 4000;    // ... e pelo menos 4 s (se o texto sumir antes)
+static uint32_t peekStart = 0;
+
+static void saveView(View v) {
+  Preferences p;
+  p.begin("sunny-ui", false);
+  if (p.getUChar("view", 255) != (uint8_t)v) p.putUChar("view", (uint8_t)v);
+  p.end();
+}
+
+static View loadView() {
+  Preferences p;
+  View v = VIEW_FACE;
+  if (p.begin("sunny-ui", true)) {
+    v = p.getUChar("view", 0) == 1 ? VIEW_WATCH : VIEW_FACE;
+    p.end();
+  }
+  return v;
+}
+
+static bool peeking(uint32_t now) { return peekUntil && (int32_t)(peekUntil - now) > 0; }
+
+// ---- toque -----------------------------------------------------------------
+// Gesto: rastreia inicio/fim do dedo (dx > 60 px, mais horizontal que vertical,
+// < 900 ms). Reforco: registrador de gesto do CST816S (0x01: 0x03/0x04 = arrastar
+// p/ esquerda/direita). Reacao do toque so dispara quando ja da para saber que
+// NAO e arrasto: na soltura (toque curto e parado) ou segurando parado 220 ms.
+static constexpr int SWIPE_MIN_DX = 60;
+static constexpr int SWIPE_ARM_DX = 25;    // com o registrador de gesto confirmando
+static constexpr uint32_t SWIPE_MAX_MS = 900;
+static constexpr int STILL_PX = 14;         // ate aqui ainda e "parado"
+static constexpr uint32_t HOLD_REACT_MS = 220;
+
+// Toque duplo (0.5.0): 2o toque comecando ate 400 ms depois de soltar o 1o, perto dele,
+// pede ao servidor uma leitura nova do uso semanal. O 1o toque reage normalmente
+// (sem atraso); o 2o nao reage — vira o pedido de uso.
+static constexpr uint32_t DOUBLE_TAP_MS = 400;
+static constexpr int DOUBLE_TAP_PX = 60;
+static uint32_t lastTapUp = 0;
+static int lastTapX = 0, lastTapY = 0;
+static bool dblCandidate = false;
+
+// feedback do pedido de uso
+static uint32_t usageAskedAt = 0;     // toque duplo feito, esperando a resposta
+static String usageMsg;               // recado curto ("tente em 7 min")
+static uint32_t usageMsgUntil = 0;
+
+// ---- notificacoes (0.6.0) ---------------------------------------------------
+// O servidor manda a 1a pendente em /state ("notify"). Mostra por ttl_s; toque
+// (ou arrasto) fecha antes. Os dois casos mandam POST /notify/ack.
+static uint32_t notifShownId = 0;
+static uint32_t ackedIds[6] = {0};
+static uint8_t ackedPos = 0;
+
+static bool recentlyAcked(uint32_t id) {
+  for (uint32_t a : ackedIds)
+    if (a == id) return true;
+  return false;
+}
+
+static void dismissNotify(const char* reason, uint32_t now) {
+  if (!notifShownId) return;
+  Net::queueNotifyAck(notifShownId, reason);
+  ackedIds[ackedPos] = notifShownId;
+  ackedPos = (ackedPos + 1) % 6;
+  Serial.printf("[notify] #%lu fechada (%s)\n", (unsigned long)notifShownId, reason);
+  notifShownId = 0;
+  face.hideNotify(now);
+}
+
+static int startX = 0, startY = 0, maxMove = 0;
+static bool reacted = false;
+static uint8_t gestStart = 0, gestSeen = 0;
+static bool gestChanged = false;
+
+static uint8_t readGesture() {
+  uint8_t reg = 0x01, g = 0;
+  if (!lgfx::i2c::transactionWriteRead(0, 0x15, &reg, 1, &g, 1, 400000).has_value()) return 0;
+  return g;
+}
+
+static bool touchAllowed() { return Net::status() != NET_PORTAL && !Net::otaActive(); }
+
+static void doTapReaction(uint32_t now) {
+  if (face.notifyOn()) return;
+  if (face.view() != VIEW_FACE || !touchAllowed()) return;  // watchface: toque nao reage
+  face.startReaction((Reaction)(tapCycle % RX_COUNT), now);
+  tapCycle = (uint8_t)((tapCycle + 1) % RX_COUNT);
+  face.update(now);
+  face.render(now);
+}
+
+static void onSwipe(int dx, uint32_t now) {
+  if (!touchAllowed()) return;
+  if (face.notifyOn()) {  // arrastar tambem fecha a notificacao (sem trocar de tela)
+    dismissNotify("swipe", now);
+    return;
+  }
+  View shown = face.view();
+  userView = (shown == VIEW_FACE) ? VIEW_WATCH : VIEW_FACE;
+  peekUntil = 0;
+  pendingDir = dx < 0 ? +1 : -1;  // arrastou p/ esquerda -> tela nova entra pela direita
+  face.cancelReaction();
+  saveView(userView);
+  Serial.printf("[ui] arrasto dx=%d -> %s\n", dx, userView == VIEW_WATCH ? "watch" : "face");
+}
+
+static void handleTouch(uint32_t now) {
+  lgfx::touch_point_t tp;
+  bool down = lcd.getTouch(&tp) > 0;
+  if (down) {
+    if (!touching) {
+      touching = true;
+      longFired = false;
+      reacted = false;
+      touchStart = now;
+      startX = tp.x;
+      startY = tp.y;
+      maxMove = 0;
+      gestStart = gestSeen = readGesture();
+      gestChanged = false;
+      dblCandidate = lastTapUp && (now - lastTapUp) <= DOUBLE_TAP_MS &&
+                     abs(startX - lastTapX) <= DOUBLE_TAP_PX && abs(startY - lastTapY) <= DOUBLE_TAP_PX &&
+                     face.view() == VIEW_FACE && touchAllowed() && !face.notifyOn();
+    } else {
+      uint8_t g = readGesture();
+      if (g != gestStart) gestChanged = true;
+      if (g) gestSeen = g;
+    }
+    touchX = tp.x;
+    touchY = tp.y;
+    int mv = max(abs(touchX - startX), abs(touchY - startY));
+    if (mv > maxMove) maxMove = mv;
+    // segurando parado: reage como antes (sem esperar soltar)
+    // (2o toque de um possivel duplo: so reage se segurar mais, ai deixa de ser duplo)
+    if (dblCandidate && now - touchStart >= 500) dblCandidate = false;
+    if (!reacted && !dblCandidate && maxMove <= STILL_PX && now - touchStart >= HOLD_REACT_MS) {
+      reacted = true;
+      doTapReaction(now);
+    }
+    if (!longFired && maxMove <= STILL_PX * 2 && now - touchStart >= LONG_PRESS_MS && !Net::otaActive()) {
+      longFired = true;
+      face.cancelReaction();
+      Net::startPortal();
+    }
+  } else if (touching) {
+    touching = false;
+    uint8_t g = readGesture();
+    if (g != gestStart) gestChanged = true;
+    if (g) gestSeen = g;
+    uint32_t dur = now - touchStart;
+    int dx = touchX - startX, dy = touchY - startY;
+    bool horiz = abs(dx) > abs(dy) * 3 / 2;
+    bool gestLR = (gestSeen == 0x03 || gestSeen == 0x04) && gestChanged;
+    bool swipe = !longFired && dur < SWIPE_MAX_MS &&
+                 ((abs(dx) >= SWIPE_MIN_DX && horiz) || (gestLR && abs(dx) >= SWIPE_ARM_DX && horiz));
+    if (swipe) {
+      if (reacted) face.cancelReaction();  // (raro) segurou parado e depois arrastou
+      onSwipe(dx != 0 ? dx : (gestSeen == 0x03 ? -1 : 1), now);
+    } else if (!longFired && dur < 800 && maxMove <= STILL_PX * 2) {
+      // toque curto: com notificacao na tela = fechar (ack); senao reage e avisa o servidor
+      if (face.notifyOn()) {
+        dismissNotify("tap", now);
+        lastTapUp = 0;
+      } else if (face.view() == VIEW_FACE && touchAllowed()) {
+        if (dblCandidate && !reacted) {
+          lastTapUp = 0;  // um triplo nao vira dois duplos
+          usageAskedAt = now ? now : 1;
+          usageMsgUntil = 0;
+          Net::queueUsageRefresh(touchX, touchY);
+          Serial.println("[ui] toque duplo -> atualizar uso");
+        } else {
+          if (!reacted) doTapReaction(now);
+          Net::queueTap(touchX, touchY);
+          lastTapUp = now;
+          lastTapX = touchX;
+          lastTapY = touchY;
+        }
+      }
+    } else {
+      lastTapUp = 0;
+    }
+    dblCandidate = false;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Ota::bootCheck();
+  randomSeed(esp_random());
+  lcd.init();
+  lcd.setRotation(0);
+  lcd.setBrightness(200);
+  lcd.fillScreen(0xFAF7F2u);
+  if (!face.begin(&lcd)) {
+    lcd.setTextColor(TFT_RED);
+    lcd.drawString("sem memoria p/ sprite", 40, 110);
+    for (;;) delay(1000);
+  }
+  userView = loadView();
+#ifdef SUNNY_QEMU
+  userView = VIEW_WATCH;  // teste no QEMU: comeca no relogio
+#endif
+  face.setView(userView, 0, millis());
+  Ota::setDisplayReady();
+  Mic::begin();  // placeholder, nao faz nada ainda
+  Net::begin();
+}
+
+void loop() {
+  static uint32_t lastFrame = 0;
+  uint32_t now = millis();
+  Net::loop();
+  handleTouch(now);
+
+  if (now - lastFrame < FRAME_MS) {
+    delay(1);
+    return;
+  }
+  lastFrame = now;
+
+  // 1) decide expressao + legenda
+  Expr expr = EX_IDLE;
+  String caption;
+  NetStatus ns = Net::status();
+  RemoteState rs;
+  bool offline = false;
+
+  if (Net::otaActive()) ns = NET_CONNECTING;  // desenhado abaixo
+  switch (ns) {
+    case NET_PORTAL:
+      caption = "Wi-Fi: conecte em " + Net::apName();
+      expr = EX_LISTENING;
+      face.cancelReaction();
+      break;
+    case NET_NO_URL:
+      caption = "Falta a URL. Segure 4s p/ configurar";
+      offline = true;
+      break;
+    case NET_OFFLINE:
+      offline = true;
+      break;
+    case NET_CONNECTING:
+      break;
+    case NET_ONLINE:
+      if (Net::getState(rs)) {
+        time_t t = time(nullptr);
+        bool expired = rs.until && t > 1700000000 && (uint32_t)t >= rs.until;
+        if (!expired) {
+          expr = rs.expr;
+          caption = rs.text;
+        }
+        // recado novo enquanto esta na watchface -> mostra o rosto um pouco
+        if (caption.length() && caption != lastText && userView == VIEW_WATCH) {
+          peekStart = now;
+          peekUntil = now + PEEK_MAX_MS;
+          pendingDir = -1;
+        }
+        lastText = caption;
+        if (rs.cfgView) {
+          if (seenServerView && rs.view != lastServerView) {
+            View v = rs.view == "watch" ? VIEW_WATCH : VIEW_FACE;
+            if (v != userView) {
+              userView = v;
+              peekUntil = 0;
+              pendingDir = v == VIEW_WATCH ? +1 : -1;
+              saveView(userView);
+            }
+          }
+          lastServerView = rs.view;
+          seenServerView = true;
+        }
+        if (rs.cfgAccent) liveCfg.accent = rs.accent;
+        if (rs.cfgTheme) liveCfg.dark = rs.dark;
+        if (rs.cfgClock) liveCfg.clock = rs.clock;
+        face.setConfig(liveCfg);
+        if (rs.hasReaction) {
+          // Primeiro id visto so e registrado (evita repetir a ultima reacao no boot).
+          if (seenRxId && rs.reactionId != lastRxId && rs.reactionOk) {
+            face.startReaction(rs.reaction, now);
+            if (userView == VIEW_WATCH) {  // reacao remota aparece no rosto e volta
+              uint32_t until = now + 2800;
+              if (!peeking(now) || (int32_t)(until - peekUntil) > 0) {
+                if (!peeking(now)) peekStart = now;
+                peekUntil = until;
+              }
+              pendingDir = -1;
+            }
+          }
+          lastRxId = rs.reactionId;
+          seenRxId = true;
+        }
+      }
+      break;
+  }
+  // A reacao local e desenhada pelo Face e nao e sobrescrita pelo poll.
+
+  if (Net::otaActive()) {
+    int pct = Net::otaProgress();
+    expr = EX_THINKING;
+    caption = "Atualizando... " + String(pct) + "%";
+    offline = false;
+    face.cancelReaction();
+    face.setProgress(pct);
+  } else {
+    face.setProgress(-1);
+  }
+
+  face.setExpression(expr);
+  face.setCaption(caption);
+  face.setOffline(offline);
+
+  // anel do uso semanal (so no rosto; some sem dado do servidor)
+  {
+    UsageResult ur;
+    uint32_t retry = 0;
+    if (Net::takeUsageResult(ur, retry)) {
+      usageAskedAt = 0;
+      usageMsg = "";
+      if (ur == UR_RATE_LIMITED) {
+        uint32_t m = (retry + 59) / 60;
+        usageMsg = m > 1 ? "uso: tente em " + String(m) + " min" : "uso: tente em 1 min";
+      } else if (ur == UR_NOT_CONFIGURED) {
+        usageMsg = "uso: falta o webhook";
+      } else if (ur == UR_FAILED) {
+        usageMsg = "uso: sem resposta";
+      }
+      usageMsgUntil = usageMsg.length() ? now + 3500 : 0;
+    }
+    if (usageAskedAt && now - usageAskedAt > 8000) usageAskedAt = 0;
+    if (usageMsgUntil && (int32_t)(usageMsgUntil - now) <= 0) { usageMsgUntil = 0; usageMsg = ""; }
+    bool haveU = ns == NET_ONLINE && rs.hasUsage;
+    float pct = haveU ? rs.usagePct : -1.f;
+    bool busy = usageAskedAt || (haveU && rs.usageRefreshing);
+    String note = usageMsg.length() ? usageMsg : (busy ? String("atualizando uso...") : String());
+    if (ns != NET_ONLINE) { pct = -1.f; busy = false; note = ""; }
+    face.setUsage(pct, busy, note);
+  }
+
+  // notificacao: mostra a pendente do servidor (nunca durante portal/OTA/sem URL)
+  {
+    bool blocked = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
+    if (face.notifyOn() && (blocked || face.notifyExpired(now))) {
+      if (blocked) {  // nao confirma: volta a aparecer depois
+        notifShownId = 0;
+        face.hideNotify(now);
+      } else {
+        dismissNotify("timeout", now);
+      }
+    } else if (!blocked && ns == NET_ONLINE && rs.notifyId && rs.notifyId != notifShownId &&
+               !recentlyAcked(rs.notifyId) && !face.notifyOn()) {
+      notifShownId = rs.notifyId;
+      face.showNotify(notifySourceFromName(rs.notifySource.c_str()), notifyPrioFromName(rs.notifyPriority.c_str()),
+                      rs.notifyTitle, rs.notifyText, rs.notifyTtl * 1000UL, rs.notifyPending, now);
+      Serial.printf("[notify] #%lu %s: %s\n", (unsigned long)rs.notifyId, rs.notifySource.c_str(),
+                    rs.notifyTitle.c_str());
+    }
+  }
+
+  // 2) qual tela mostrar
+  if (peeking(now) && !caption.length() && !face.reacting(now) && now - peekStart >= PEEK_MIN_MS)
+    peekUntil = 0;  // recado sumiu: volta ao relogio
+  if (peekUntil && !peeking(now)) peekUntil = 0;
+  bool forceFace = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
+  View want = (!forceFace && userView == VIEW_WATCH && !peeking(now)) ? VIEW_WATCH : VIEW_FACE;
+  if (want != face.view()) {
+    int dir = pendingDir ? pendingDir : (want == VIEW_WATCH ? +1 : -1);
+    face.setView(want, forceFace ? 0 : dir, now);
+    pendingDir = 0;
+  }
+  face.setWatchNet(ns == NET_ONLINE ? WN_ONLINE : ns == NET_CONNECTING ? WN_CONNECTING : WN_OFFLINE);
+
+  // 3) anima e desenha (sprite inteiro -> sem flicker)
+  face.update(now);
+  face.render(now);
+}
