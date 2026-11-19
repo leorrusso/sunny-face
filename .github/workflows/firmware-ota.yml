@@ -1,0 +1,150 @@
+name: Firmware OTA
+
+# Compila o firmware quando firmware/** muda na main.
+# Se os secrets SUNNY_FACE_URL e SUNNY_FACE_TOKEN existirem (e AUTO_OTA != false),
+# publica a versão no servidor e dispara o OTA — só se a versão for nova.
+# Sem os secrets, o job apenas compila e não falha.
+# Não cadastre os secrets por este workflow: o dono do repositório adiciona em
+# Settings → Secrets and variables → Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "firmware/**"
+      - ".github/workflows/firmware-ota.yml"
+  workflow_dispatch:
+    inputs:
+      publish_ota:
+        description: "Publicar no servidor e disparar OTA (exige secrets; ignorado se eles faltarem)"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SUNNY_FACE_URL: ${{ secrets.SUNNY_FACE_URL }}
+      SUNNY_FACE_TOKEN: ${{ secrets.SUNNY_FACE_TOKEN }}
+      AUTO_OTA: ${{ vars.AUTO_OTA }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar PlatformIO e cryptography
+        run: pip install -U pip platformio cryptography
+
+      - name: Gerar bundle de certificados
+        run: |
+          python firmware/tools/gen_crt_bundle.py -i firmware/tools/cacrt_all.pem
+          mkdir -p firmware/data/cert
+          mv x509_crt_bundle firmware/data/cert/x509_crt_bundle.bin
+
+      - name: Compilar firmware
+        working-directory: firmware
+        run: pio run
+
+      - name: Ler versão
+        id: ver
+        run: |
+          set -euo pipefail
+          V=$(python3 - << 'PY'
+          import re, pathlib, os
+          ini = pathlib.Path("firmware/platformio.ini")
+          if ini.exists():
+              m = re.search(r'SUNNY_FW_VERSION=\\"([0-9]+\.[0-9]+\.[0-9]+)\\"', ini.read_text())
+              if m:
+                  print(m.group(1)); raise SystemExit
+          ver = pathlib.Path("firmware/VERSION")
+          if ver.exists():
+              v = ver.read_text().strip()
+              if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v):
+                  print(v); raise SystemExit
+          ref = os.environ.get("GITHUB_REF", "")
+          m = re.fullmatch(r"refs/tags/v?([0-9]+\.[0-9]+\.[0-9]+)", ref)
+          if m:
+              print(m.group(1)); raise SystemExit
+          raise SystemExit("Não achei a versão em platformio.ini, firmware/VERSION ou na tag.")
+          PY
+          )
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Versão: $V"
+          BIN="firmware/.pio/build/sunny-face/firmware.bin"
+          test -f "$BIN"
+          cp "$BIN" "sunny-rosto-${V}-app.bin"
+
+      - name: Anexar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sunny-rosto-${{ steps.ver.outputs.version }}-app
+          path: sunny-rosto-${{ steps.ver.outputs.version }}-app.bin
+          if-no-files-found: error
+
+      - name: Publicar e disparar OTA
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_PUBLISH: ${{ github.event.inputs.publish_ota }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUNNY_FACE_URL:-}" ] || [ -z "${SUNNY_FACE_TOKEN:-}" ]; then
+            echo "Secrets SUNNY_FACE_URL / SUNNY_FACE_TOKEN ausentes: só compilei, sem publicar nem OTA."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "push" ] && [ "${AUTO_OTA:-}" = "false" ]; then
+            echo "Variável AUTO_OTA=false: pulando publicação/OTA no push. Use workflow_dispatch com publish_ota."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${DISPATCH_PUBLISH:-}" != "true" ]; then
+            echo "workflow_dispatch sem publish_ota: só compilei."
+            exit 0
+          fi
+
+          BASE="${SUNNY_FACE_URL%/}"
+          AUTH="Authorization: Bearer ${SUNNY_FACE_TOKEN}"
+          BIN="sunny-rosto-${VERSION}-app.bin"
+          SHA=$(sha256sum "$BIN" | cut -d' ' -f1)
+
+          # Não imprime a URL, o token nem o JSON completo (pode listar devices).
+          export FW_JSON
+          FW_JSON=$(curl -fsS -H "$AUTH" "$BASE/firmware")
+          if python3 -c '
+          import json, os, sys
+          data = json.loads(os.environ["FW_JSON"])
+          v = os.environ["VERSION"]
+          versions = data.get("versions") or []
+          found = False
+          if isinstance(versions, list):
+              found = any(isinstance(i, dict) and i.get("version") == v for i in versions)
+          elif isinstance(versions, dict):
+              found = v in versions
+          latest = data.get("latest") or {}
+          if isinstance(latest, dict) and latest.get("version") == v:
+              found = True
+          elif latest == v:
+              found = True
+          sys.exit(0 if found else 1)
+          '; then
+            echo "Versão $VERSION já existe no servidor: não publico de novo e não disparo OTA."
+            exit 0
+          fi
+
+          echo "Enviando firmware $VERSION..."
+          curl -sS --fail-with-body -X POST -H "$AUTH" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@$BIN" \
+            "$BASE/firmware/upload?version=${VERSION}&publish=1&sha256=${SHA}" \
+            > /tmp/upload-out.json
+          python3 -c 'import json; d=json.load(open("/tmp/upload-out.json")); print("upload ok, published=", d.get("published"), "version=", d.get("version"))'
+
+          echo "Disparando OTA..."
+          curl -fsS -X POST -H "$AUTH" -H "Content-Type: application/json" --data '{}' \
+            "$BASE/ota" > /tmp/ota-out.json
+          python3 -c 'import json; d=json.load(open("/tmp/ota-out.json")); print("OTA pedido, ota_id=", d.get("ota_id"), "latest=", (d.get("latest") or {}).get("version"))'

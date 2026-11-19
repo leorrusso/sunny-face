@@ -1,0 +1,25 @@
+# Binários e artefatos de build (o firmware 0.6.0 .bin NÃO entra no git)
+flash/
+backup/
+*.bin
+firmware/.pio/
+.pio/
+firmware/data/cert/x509_crt_bundle.bin
+
+# Segredos e config local
+.env
+.env.*
+.secrets/
+**/.secrets/
+firmware/include/config.h
+
+# Python / sistema
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.DS_Store
+
+# Prévias PNG (gerar com firmware/tools/preview*.py)
+preview/*.png
