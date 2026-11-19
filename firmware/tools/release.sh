@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Gera os binarios de uma versao em ../flash/
+#   tools/release.sh 0.3.1      -> flash/sunny-rosto-0.3.1-app.bin (+ merged)
+# A versao fica em platformio.ini (SUNNY_FW_VERSION); este script troca, compila e grava.
+set -euo pipefail
+V="${1:?uso: release.sh <versao a.b.c>}"
+[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "versao invalida: $V"; exit 1; }
+cd "$(dirname "$0")/.."
+export PATH="${PIOENV:-/workspace/tools/pioenv}/bin:$HOME/.platformio/penv/bin:$PATH"
+sed -i -E "s/-DSUNNY_FW_VERSION=\\\\\"[^\\\\]*\\\\\"/-DSUNNY_FW_VERSION=\\\\\"$V\\\\\"/" platformio.ini
+grep -q "SUNNY_FW_VERSION=\\\\\"$V\\\\\"" platformio.ini || { echo "nao consegui trocar a versao no platformio.ini"; exit 1; }
+pio run >/tmp/sunny-build-$V.log 2>&1 || { tail -30 /tmp/sunny-build-$V.log; exit 1; }
+B=.pio/build/sunny-face
+OUT=../flash
+mkdir -p "$OUT"
+cp "$B/firmware.bin" "$OUT/sunny-rosto-$V-app.bin"
+BA=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+cp "$BA" "$OUT/boot_app0.bin"
+python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 merge_bin -o "$OUT/sunny-rosto-$V-merged.bin" \
+  --flash_mode keep --flash_freq keep --flash_size keep \
+  0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$BA" 0x10000 "$B/firmware.bin" >/dev/null
+strings "$OUT/sunny-rosto-$V-app.bin" | grep -x "$V" >/dev/null || { echo "versao $V nao encontrada no binario"; exit 1; }
+(cd "$OUT" && sha256sum "sunny-rosto-$V-app.bin" "sunny-rosto-$V-merged.bin")
