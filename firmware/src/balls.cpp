@@ -10,13 +10,14 @@
 static constexpr float CX = 120.f;
 static constexpr float WALL_R = 110.f;
 static constexpr float HUB_R = 42.f;
-static constexpr float G_PX = 880.f;    // px/s^2 por 1 g de inclinacao
-static constexpr float DAMP = 1.45f;    // 1/s, assentam em cerca de 1 s
-static constexpr float E_HIT = 0.72f;   // batida forte
-static constexpr float MAX_V = 680.f;
+static constexpr float G_PX = 1400.f;   // px/s^2 por 1 g — inclinacao leve ja rola
+static constexpr float DAMP = 0.95f;    // 1/s; deslizam ate o lado baixo
+static constexpr float E_HIT = 0.62f;
+static constexpr float MAX_V = 720.f;
 static constexpr int SUB = 3;
-static constexpr float SLEEP_V = 10.f;  // px/s
-static constexpr float WAKE_G = 0.055f;
+static constexpr float SLEEP_V = 8.f;   // px/s
+static constexpr float WAKE_G = 0.02f;  // ~1° de mudanca no vetor acorda na hora
+static constexpr int SLEEP_FRAMES = 6;  // ~200 ms realmente paradas
 
 // A primeira cor segue o destaque do tema; as outras ja existem na UI
 // (ambar do anel de uso, rosa da lingua) ou sao saturadas o bastante
@@ -51,6 +52,7 @@ void Balls::reset() {
   _asleep = false;
   _painted = false;
   _haveG = false;
+  _still = 0;
   _fgx = _fgy = 0;
   _sig = -2;
 }
@@ -64,6 +66,7 @@ void Balls::setActive(bool on) {
     _asleep = false;
     _haveG = false;
     _painted = false;
+    _still = 0;
     _fgx = _fgy = 0;
   }
 }
@@ -103,7 +106,7 @@ void Balls::collidePair(Ball& a, Ball& b) {
   b.y += ny * corr * invB;
   float approach = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
   if (approach <= 0.f) return;
-  float e = approach > 48.f ? E_HIT : 0.f;
+  float e = approach > 28.f ? E_HIT : (approach > 10.f ? 0.28f : 0.f);
   float j = (1.f + e) * approach / inv;
   a.vx -= j * invA * nx;
   a.vy -= j * invA * ny;
@@ -121,14 +124,14 @@ void Balls::collideWall(Ball& b) {
     b.y = CX + ny * limit;
     float vn = b.vx * nx + b.vy * ny;
     if (vn > 0.f) {
-      float e = vn > 40.f ? E_HIT : 0.f;
+      float e = vn > 28.f ? E_HIT : (vn > 10.f ? 0.28f : 0.f);
       b.vx -= (1.f + e) * vn * nx;
       b.vy -= (1.f + e) * vn * ny;
     }
     float tx = -ny, ty = nx;
     float vt = b.vx * tx + b.vy * ty;
-    b.vx -= tx * vt * 0.08f;
-    b.vy -= ty * vt * 0.08f;
+    b.vx -= tx * vt * 0.035f;
+    b.vy -= ty * vt * 0.035f;
   }
   d = sqrtf((b.x - CX) * (b.x - CX) + (b.y - CX) * (b.y - CX));
   float minD = HUB_R + b.r;
@@ -145,7 +148,7 @@ void Balls::collideWall(Ball& b) {
     b.y = CX + ny * minD;
     float vn = b.vx * nx + b.vy * ny;
     if (vn < 0.f) {
-      float e = -vn > 40.f ? E_HIT : 0.f;
+      float e = -vn > 28.f ? E_HIT : (-vn > 10.f ? 0.28f : 0.f);
       b.vx -= (1.f + e) * vn * nx;
       b.vy -= (1.f + e) * vn * ny;
     }
@@ -158,46 +161,50 @@ void Balls::simulate() {
   _lastMs = now;
   dt = clampf(dt, 0.001f, 0.05f);
 
-  bool wantImu = !_asleep || (now - _lastImu >= 80);
-  float gx = _fgx, gy = _fgy;
+  // Le o IMU todo quadro, mesmo dormindo: acordar nao pode esperar o filtro.
+  float rgx = _fgx, rgy = _fgy;
   bool shaken = false;
-  if (wantImu && Imu::ok()) {
-    float rgx, rgy;
-    if (Imu::gravity(rgx, rgy, shaken)) {
-      _lastImu = now;
-      if (!_haveG) {
-        _fgx = rgx;
-        _fgy = rgy;
-        _haveG = true;
-      } else {
-        _fgx = _fgx * 0.78f + rgx * 0.22f;
-        _fgy = _fgy * 0.78f + rgy * 0.22f;
-      }
-      gx = _fgx;
-      gy = _fgy;
+  bool haveSample = false;
+  if (Imu::ok() && Imu::gravity(rgx, rgy, shaken)) {
+    haveSample = true;
+    _lastImu = now;
+    if (!_haveG) {
+      _fgx = rgx;
+      _fgy = rgy;
+      _haveG = true;
+    } else {
+      _fgx = _fgx * 0.40f + rgx * 0.60f;
+      _fgy = _fgy * 0.40f + rgy * 0.60f;
     }
   }
   if (!Imu::ok()) {
     // Sem chip: um giro bem leve, so para a tela nao ficar morta.
     float t = now * 0.0011f;
-    gx = cosf(t) * 0.14f;
-    gy = sinf(t) * 0.14f;
-    _fgx = gx;
-    _fgy = gy;
+    rgx = cosf(t) * 0.14f;
+    rgy = sinf(t) * 0.14f;
+    _fgx = rgx;
+    _fgy = rgy;
     _haveG = true;
     shaken = false;
   }
 
+  bool tiltChanged = false;
+  if (_asleep && haveSample) {
+    float dx = rgx - _restGx, dy = rgy - _restGy;
+    if (sqrtf(dx * dx + dy * dy) > WAKE_G) tiltChanged = true;
+  }
   if (shaken) scatter();
-
-  if (_asleep && !shaken) {
-    if (_haveG && (fabsf(gx - _restGx) > WAKE_G || fabsf(gy - _restGy) > WAKE_G)) {
-      _asleep = false;
-    } else {
-      return;
-    }
+  if (tiltChanged) {
+    // A amostra nova entra quase inteira: a inclinacao vale neste quadro.
+    _fgx = _fgx * 0.20f + rgx * 0.80f;
+    _fgy = _fgy * 0.20f + rgy * 0.80f;
+    _asleep = false;
+    _still = 0;
+  } else if (_asleep && !shaken) {
+    return;
   }
 
+  float gx = _fgx, gy = _fgy;
   float h = dt / SUB;
   float damp = expf(-DAMP * h);
   float ax = gx * G_PX, ay = gy * G_PX;
@@ -252,11 +259,16 @@ void Balls::simulate() {
       }
     }
   }
-  if (!moving && !shaken && Imu::ok()) {
-    _asleep = true;
-    _restGx = gx;
-    _restGy = gy;
-    for (int i = 0; i < N; i++) _b[i].vx = _b[i].vy = 0;
+  if (!moving && !shaken && Imu::ok() && haveSample) {
+    if (_still < 255) _still++;
+    if (_still >= SLEEP_FRAMES) {
+      _asleep = true;
+      _restGx = rgx;
+      _restGy = rgy;
+      for (int i = 0; i < N; i++) _b[i].vx = _b[i].vy = 0;
+    }
+  } else {
+    _still = 0;
   }
 }
 

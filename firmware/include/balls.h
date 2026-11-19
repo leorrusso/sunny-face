@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include "display.h"
 
-// Tela "bolas" (0.8.0): esferas rolando dentro do circulo, gravidade do QMI8658.
+// Tela "bolas" (0.8.0, eixos corrigidos na 0.8.1): gravidade do QMI8658.
 // Desenha no sprite que o Face ja usa (um buffer so, sem flicker).
 class Balls {
  public:
@@ -35,5 +35,6 @@ class Balls {
   float _fgx = 0, _fgy = 0;
   float _restGx = 0, _restGy = 0;
   bool _haveG = false;
+  uint8_t _still = 0;
   int _sig = -2;
 };

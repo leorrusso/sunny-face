@@ -31,11 +31,11 @@ Toque no relógio ──GET /weather──► servidor (Open-Meteo, cache ~10 mi
 3. A placa consulta `GET /state` a cada 3 s; se houver `notify`, abre a tela (ícone + título + texto, anel do tempo).
 4. Toque (ou o fim do `ttl_s`) manda `POST /notify/ack` e a próxima da fila aparece.
 
-**Gesto da previsão (0.7.0):** um toque parado no **relógio** abre a tela do tempo. Esse toque era vazio desde a 0.4.0 (não reagia e não mandava `POST /tap`), então não muda o toque no rosto (reação), o toque duplo no rosto (atualizar o uso), o toque na notificação (ack) nem o arrasto horizontal (troca rosto/relógio). Outro toque, depois de meio segundo, ou cerca de 20 s, volta ao relógio. Arrastar com o tempo na tela só fecha a previsão e fica no relógio — não abre as bolas. É preciso arrastar de novo, na vertical, para chegar nelas.
+**Gesto da previsão (0.8.1):** um **toque duplo** parado no **relógio** abre a tela do tempo. Um toque só no relógio não abre mais (desde a 0.7.0 um toque bastava; ele se misturava com outros gestos). O segundo toque começa até 400 ms depois de soltar o primeiro e a até 60 px dele — o mesmo critério do toque duplo do uso no rosto. Não manda `POST /tap` e não reage. O toque no rosto (reação), o toque duplo no rosto (atualizar o uso), o toque na notificação (ack) e o arrasto horizontal (troca rosto/relógio) continuam iguais. Outro toque, depois de meio segundo, ou cerca de 20 s, volta ao relógio. Arrastar com o tempo na tela só fecha a previsão e fica no relógio — não abre as bolas. É preciso arrastar de novo, na vertical, para chegar nelas.
 
 **Gesto das bolas (0.8.0):** com o **rosto** ou o **relógio** na tela, um arrasto **vertical** (para cima ou para baixo) abre a quarta tela. O critério é o mesmo do arrasto horizontal: mais de 60 px, mais vertical do que horizontal, em menos de 0,9 s. O arrasto horizontal **continua só alternando** rosto e relógio, nos dois sentidos. Na tela de bolas, outro arrasto — horizontal ou vertical — volta para a tela de onde você veio (depois de reiniciar em cima das bolas, volta para o relógio). Esse arrasto não conta como toque: não reage e não manda `POST /tap`.
 
-Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Sacudir a placa espalha as bolas. O acelerômetro só liga com essa tela visível; quando as bolas já assentaram, a física para e a tela só redesenha quando a hora muda. Toque nessa tela não faz nada (o toque do rosto, o toque duplo do uso, o toque do relógio e o toque da notificação continuam iguais). Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
+Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Desde a **0.8.1** inclinar a placa — sem sacudir — faz as bolas deslizarem para o lado que ficou mais baixo; a gravidade da 0.8.0 estava girada 90° (em pé, as bolas iam para a direita). Sacudir ainda espalha. O acelerômetro só liga com essa tela visível e é lido o tempo todo nela; quando as bolas já assentaram a física para, e qualquer mudança de inclinação (~1°) acorda no mesmo quadro. Toque nessa tela não faz nada. Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
 
 Wi-Fi, URL do servidor e token **não ficam no código**. A placa abre um portal cativo (`Sunny-XXXX`, `http://192.168.4.1`) na primeira vez. Veja o modelo em [`firmware/include/config.example.h`](firmware/include/config.example.h) — o `config.h` real está no `.gitignore`.
 
@@ -110,14 +110,14 @@ pio run
 # binário da app: .pio/build/sunny-face/firmware.bin
 ```
 
-A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.0`), com fallback em `firmware/VERSION`.
+A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.1`), com fallback em `firmware/VERSION`.
 
 ### OTA (recomendado, se a placa já tem Wi-Fi)
 
 Com o helper, depois de compilar:
 
 ```bash
-sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.0
+sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.1
 sunny-face --ota
 ```
 
@@ -177,6 +177,7 @@ Os secrets **não são criados por este repositório**. Cadastre você mesmo em 
 - **0.6.0** (19/11/2026, America/Sao_Paulo) — tela de notificações, endpoints `/notify`, firmware gravado na placa por OTA, servidor com `/notify` redeployado no Coolify.
 - **0.7.0** — terceira tela: previsão do tempo. Toque no relógio pede `GET /weather` (Open-Meteo em Cotia, cache de 10 min). O servidor precisa ser redeployado para o endpoint existir; até lá a placa mostra "sem previsão agora".
 - **0.8.0** — quarta tela: bolas que rolam com a inclinação (QMI8658). Arrasto vertical a partir do rosto ou do relógio; outro arrasto volta. O arrasto horizontal entre rosto e relógio não muda.
+- **0.8.1** — eixos do QMI8658 alinhados à tela (a 0.8.0 mandava a gravidade 90° para o lado) e a inclinação acorda as bolas na hora. No relógio, a previsão abre com toque duplo; um toque só não abre mais.
 - Reconexão do Gmail no n8n **com permissão de leitura**, feita pelo Leo.
 
 ## Pendências
