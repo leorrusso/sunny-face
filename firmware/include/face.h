@@ -45,7 +45,22 @@ struct FaceConfig {
 };
 
 // Telas: rosto (padrao) ou watchface (arrastar para o lado alterna).
+// A previsao (0.7.0) nao e uma View salva: e um overlay por cima do relogio.
 enum View : uint8_t { VIEW_FACE = 0, VIEW_WATCH = 1 };
+
+// Condicoes do GET /weather. O servidor manda o nome; o rotulo pt-BR vem junto.
+enum WeatherCond : uint8_t {
+  WC_CLEAR = 0,
+  WC_PARTLY,
+  WC_CLOUDY,
+  WC_FOG,
+  WC_DRIZZLE,
+  WC_RAIN,
+  WC_SNOW,
+  WC_STORM
+};
+
+enum WeatherPhase : uint8_t { WP_LOADING = 0, WP_OK, WP_ERROR };
 
 // Notificacoes (desde a 0.6.0): fonte define icone e cor.
 enum NotifySource : uint8_t { NS_GENERIC = 0, NS_EMAIL, NS_TEAMS, NS_GROKBOT };
@@ -100,6 +115,18 @@ class Face {
   bool notifyOn() const { return _nOn; }
   bool notifyExpired(uint32_t nowMs) const { return _nOn && nowMs - _nStart >= _nTtl; }
 
+  // Previsao (0.7.0). Abre por cima da watchface; toque de novo ou o prazo devolve o relogio.
+  void showWeather(uint32_t nowMs);
+  void hideWeather(uint32_t nowMs);
+  bool weatherOn() const { return _wOn; }
+  bool weatherLoading() const { return _wOn && _wPhase == WP_LOADING; }
+  bool weatherExpired(uint32_t nowMs) const;
+  // O toque que abre (e um segundo toque imediato) nao fecha.
+  bool weatherTapCloses(uint32_t nowMs) const;
+  void setWeather(int temp, bool hasMin, int tmin, bool hasMax, int tmax, const char* condition,
+                  const char* label, const char* place, uint32_t nowMs);
+  void failWeather(uint32_t nowMs);
+
  private:
   void applyPalette();
   void drawEye(float cx, float cy, float w, float h, float r, int side, float open, float happy,
@@ -119,6 +146,13 @@ class Face {
   void drawUsage(uint32_t now, bool clockShown);
   void drawNotify(uint32_t now);
   void drawNotifyIcon(int cx, int cy, float r, uint32_t col);
+  void drawWeather(uint32_t now);
+  void drawWeatherChrome(uint32_t now);
+  void drawWeatherIcon(int cx, int cy);
+  void drawSunIcon(int cx, int cy, int r);
+  void drawCloudIcon(int cx, int cy, int sc);
+  void armWeather(uint32_t now, uint32_t spanMs);
+  void ensureWeather(uint32_t now, uint32_t minLeftMs);
   void snapshotForSlide(int dir, uint32_t now);
 
   LGFX* _lcd = nullptr;
@@ -155,6 +189,14 @@ class Face {
   uint32_t _nStart = 0, _nTtl = 20000;
   int _nPending = 1;
   String _nTitle[2], _nText[3];
+
+  bool _wOn = false;
+  WeatherPhase _wPhase = WP_LOADING;
+  WeatherCond _wCond = WC_CLOUDY;
+  int _wTemp = 0, _wMin = 0, _wMax = 0;
+  bool _wHasMin = false, _wHasMax = false;
+  String _wLabel, _wPlace;
+  uint32_t _wOpened = 0, _wStart = 0, _wUntil = 0, _wSpan = 20000;
 
   uint32_t _bg = 0xFAF7F2;
   uint32_t _ink = 0x1E1B2E;

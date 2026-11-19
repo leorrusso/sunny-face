@@ -68,7 +68,7 @@ Para mudar depois: **segure o dedo na tela por 4 segundos** e o portal Sunny-XXX
 - **Watchface** (desde a 0.4.0): hora grande `HH:MM` (dois-pontos na cor de destaque, pulsando a cada segundo), anel dos segundos correndo suave na borda com um pontinho na ponta, 12 marcas das horas, dia e data em pt-BR (`qua, 18 nov`), olhinhos da Sunny em miniatura no topo (seguem a expressão do servidor e piscam) e ícone de Wi-Fi embaixo (cor de destaque = online, cinza = conectando, riscado = offline). Segue tema claro/escuro e cor de destaque do `config`. Sem hora do NTP ainda: `--:--` e "acertando a hora...".
   - **Recado novo** (`text` diferente do último) enquanto está no relógio: o rosto aparece sozinho para mostrar a legenda inteira, por até 15 s (mínimo 4 s; volta antes se o texto sumir/expirar) e depois desliza de volta ao relógio. Se o texto continuar valendo, o relógio mostra uma linha dele embaixo da data.
   - **Reação remota** (`config.reaction`) no relógio: o rosto aparece, faz a reação e volta (~2,8 s).
-  - Toque no relógio não faz nada (não reage nem manda `/tap`). Segurar 4 s parado continua abrindo o portal.
+  - **Toque no relógio** (desde a 0.7.0) abre a previsão do tempo. Antes esse toque não fazia nada (não reagia nem mandava `/tap`); por isso ele não interfere no toque do rosto, no toque duplo do uso, no ack da notificação nem no arrasto. Segurar 4 s parado continua abrindo o portal.
   - Portal, "Falta a URL" e atualização OTA sempre aparecem no rosto.
   - Prévias: `preview/watch_light.png`, `preview/watch_dark.png`, `preview/watch_recado.png`, `preview/watch_offline.png` (folha: `preview/watch.png`).
 - Prévia das reações: `preview/reacoes.png`. Tema escuro: `preview/todas_dark.png` e `preview/reacoes_dark.png`.
@@ -168,7 +168,7 @@ pedidos sem o token certo (401).
 
 - Projeto PlatformIO em `firmware/` (arduino-esp32 2.0.17, LovyanGFX, WiFiManager, ArduinoJson).
 - Compilar: `pio run` dentro de `firmware/`. Gerar as prévias: `python3 firmware/tools/preview.py preview`.
-- O desenho fica em `firmware/src/face.cpp`; `firmware/tools/preview.py` copia as mesmas medidas (se mudar um, mude o outro).
+- O desenho fica em `firmware/src/face.cpp`; `firmware/tools/preview.py` copia as mesmas medidas (se mudar um, mude o outro). A previsão está em `firmware/src/weather_view.cpp`.
 - Prévia das reações de toque: `preview/reacoes.png`. Tema escuro: `preview/todas_dark.png`.
 - Gesto de arrasto (0.4.0, `src/main.cpp`): rastreia início/fim do dedo (|dx| ≥ 60 px, |dx| > 1,5·|dy|, < 900 ms);
   reforço pelo registrador de gesto do CST816S (0x01: 0x03/0x04 esquerda/direita, só conta se mudou durante o
@@ -267,3 +267,15 @@ OTA ou "Falta a URL". Prévias: `preview/notificacoes.png`, `preview/notify_cheg
 
 CLI: `sunny-face --notify <fonte> "<título>" ["texto"] [ttl_s] [prioridade]`, `--notify-get`, `--notify-clear`.
 n8n: `n8n/README.md` e `n8n/sunny-notify-email-gmail.workflow.json`.
+
+## 10. Previsão do tempo — desde a 0.7.0
+
+**Gesto.** Com o relógio na tela, um toque parado (o mesmo critério do toque: movimento ≤ 28 px e < 800 ms, sem ser arrasto e sem ser o segurar de 4 s) abre a previsão. A placa faz `GET /weather` nessa hora — não consulta no poll de 3 s.
+
+Por que esse toque: o toque no relógio não tinha função. O toque no rosto continua sendo a reação (`POST /tap`), o segundo toque rápido no rosto continua pedindo o uso, o toque na notificação continua confirmando, e o arrasto horizontal continua trocando rosto e relógio.
+
+Para voltar: outro toque (o segundo de um toque duplo, dentro de 500 ms, é ignorado para a tela não piscar) ou cerca de 20 s. Arrastar fecha a previsão e **fica no relógio**. Notificação nova, portal, "Falta a URL" e OTA também fecham.
+
+**Na tela.** Ícone simples (sol, sol e nuvens, nuvem, neblina, garoa, chuva, neve, raio), temperatura grande, rótulo em pt-BR e, quando o servidor manda, mín/máx do dia. Enquanto busca: "buscando o tempo...". Se o endpoint não existir ainda (servidor antigo), a rede falhar ou a API não responder: "sem previsão agora". O anel da borda esvazia até o fim do tempo na tela.
+
+**Servidor.** `GET /weather` com o mesmo `Authorization: Bearer <token>` do `/state`. Busca na hora (Open-Meteo por padrão, sem chave, em Cotia: latitude `-23.6036`, longitude `-46.9192`) e cacheia cerca de 10 min. Variáveis: `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_PROVIDER` (`open-meteo` ou `openweather`), `OPENWEATHER_API_KEY` (só no ambiente, nunca no git), `WEATHER_PLACE`, `WEATHER_TIMEZONE`, `WEATHER_CACHE_S`. Detalhes e o formato do JSON estão no `README.md`.

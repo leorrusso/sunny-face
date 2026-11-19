@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""sunny-face: estado do rosto, toques e página de configurações."""
-import json, os, re, time, hmac, threading, hashlib, datetime, urllib.request, urllib.error
+"""sunny-face: estado do rosto, toques, notificações, previsão e página de configurações."""
+import json, os, re, time, hmac, threading, hashlib, datetime, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from collections import deque
 
@@ -581,6 +581,283 @@ def current_state():
         save_notify()
     s["notify"] = notify_next()
     return s
+
+
+# ---- previsão do tempo (0.7.0): sob demanda, cache curto --------------------
+# A placa pede GET /weather ao tocar no relógio. Não há polling nem n8n.
+# Padrão: Open-Meteo (sem chave) em Cotia/SP. OpenWeather só se
+# WEATHER_PROVIDER=openweather e OPENWEATHER_API_KEY estiver no ambiente.
+class WeatherError(Exception):
+    def __init__(self, status, error):
+        super().__init__(error)
+        self.status = int(status)
+        self.error = error
+
+
+_weather_cache = {"at": 0.0, "key": "", "body": None}
+_WEATHER_TZ_RE = re.compile(r"^[A-Za-z0-9_+-]{1,48}(?:/[A-Za-z0-9_+-]{1,48}){0,2}$")
+_WEATHER_LABELS = {
+    "clear": "Sol",
+    "partly": "Sol e nuvens",
+    "cloudy": "Nublado",
+    "fog": "Neblina",
+    "drizzle": "Garoa",
+    "rain": "Chuva",
+    "snow": "Neve",
+    "storm": "Tempestade",
+}
+
+
+def _env_float(name, default):
+    raw = os.environ.get(name, "")
+    try:
+        v = float(raw) if str(raw).strip() else float(default)
+    except (TypeError, ValueError):
+        v = float(default)
+    if v != v:  # NaN
+        v = float(default)
+    return v
+
+
+def weather_lat_lon():
+    lat = _env_float("WEATHER_LAT", -23.6036)
+    lon = _env_float("WEATHER_LON", -46.9192)
+    if lat < -90 or lat > 90:
+        lat = -23.6036
+    if lon < -180 or lon > 180:
+        lon = -46.9192
+    return round(lat, 4), round(lon, 4)
+
+
+def weather_provider_name():
+    p = (os.environ.get("WEATHER_PROVIDER") or "open-meteo").strip().lower().replace("_", "-")
+    aliases = {
+        "openmeteo": "open-meteo",
+        "meteo": "open-meteo",
+        "open-meteo": "open-meteo",
+        "openweather": "openweather",
+        "open-weather": "openweather",
+        "owm": "openweather",
+    }
+    return aliases.get(p, p)
+
+
+def weather_place():
+    place = (os.environ.get("WEATHER_PLACE") or "Cotia").replace("\r", " ").replace("\n", " ").strip()
+    return (place or "Cotia")[:32]
+
+
+def weather_timezone():
+    tz = (os.environ.get("WEATHER_TIMEZONE") or "America/Sao_Paulo").strip()
+    return tz if _WEATHER_TZ_RE.match(tz) else "America/Sao_Paulo"
+
+
+def weather_cache_ttl():
+    raw = (os.environ.get("WEATHER_CACHE_S") or "").strip()
+    try:
+        n = int(raw) if raw else 600
+    except ValueError:
+        n = 600
+    return max(0, min(n, 3600))
+
+
+def _round_c(v):
+    if isinstance(v, bool):
+        raise WeatherError(502, "weather_unavailable")
+    f = float(v)
+    if f != f or f in (float("inf"), float("-inf")) or abs(f) > 100:
+        raise WeatherError(502, "weather_unavailable")
+    return int(f + 0.5) if f >= 0 else int(f - 0.5)
+
+
+def _labeled(key):
+    return key, _WEATHER_LABELS[key]
+
+
+def map_wmo(code):
+    c = int(code)
+    if c == 0:
+        key = "clear"
+    elif c in (1, 2):
+        key = "partly"
+    elif c == 3:
+        key = "cloudy"
+    elif c in (45, 48):
+        key = "fog"
+    elif c in (51, 53, 55, 56, 57):
+        key = "drizzle"
+    elif c in (61, 63, 65, 66, 67, 80, 81, 82):
+        key = "rain"
+    elif c in (71, 73, 75, 77, 85, 86):
+        key = "snow"
+    elif c in (95, 96, 99):
+        key = "storm"
+    else:
+        key = "cloudy"
+    return _labeled(key)
+
+
+def map_owm(code):
+    c = int(code)
+    if 200 <= c < 300 or c in (771, 781):
+        key = "storm"
+    elif 300 <= c < 400:
+        key = "drizzle"
+    elif 500 <= c < 600:
+        key = "rain"
+    elif 600 <= c < 700:
+        key = "snow"
+    elif 700 <= c < 800:
+        key = "fog"
+    elif c == 800:
+        key = "clear"
+    elif c in (801, 802):
+        key = "partly"
+    elif c in (803, 804):
+        key = "cloudy"
+    else:
+        key = "cloudy"
+    return _labeled(key)
+
+
+# Apelido para o teste trocar só a busca do tempo, sem afetar o cliente HTTP do teste.
+_urlopen = urllib.request.urlopen
+
+
+def _http_json(url, timeout):
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/json",
+        "User-Agent": "sunny-face",
+    })
+    try:
+        with _urlopen(req, timeout=timeout) as res:
+            status = getattr(res, "status", 200) or 200
+            raw = res.read(65536)
+    except Exception:
+        raise WeatherError(502, "weather_unavailable")
+    if status >= 400:
+        raise WeatherError(502, "weather_unavailable")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise WeatherError(502, "weather_unavailable")
+    if not isinstance(data, dict):
+        raise WeatherError(502, "weather_unavailable")
+    return data
+
+
+def _opt_temp(v):
+    if v is None or isinstance(v, bool):
+        return None
+    return _round_c(v)
+
+
+def _first_temp(seq):
+    if isinstance(seq, list) and seq:
+        return _opt_temp(seq[0])
+    return None
+
+
+def _fetch_open_meteo(lat, lon):
+    q = urllib.parse.urlencode({
+        "latitude": "%.4f" % lat,
+        "longitude": "%.4f" % lon,
+        "current": "temperature_2m,weather_code",
+        "daily": "temperature_2m_max,temperature_2m_min",
+        "timezone": weather_timezone(),
+        "forecast_days": "1",
+    })
+    data = _http_json("https://api.open-meteo.com/v1/forecast?" + q, 4)
+    cur = data.get("current") if isinstance(data.get("current"), dict) else None
+    if not cur or "temperature_2m" not in cur or cur.get("weather_code") is None:
+        raise WeatherError(502, "weather_unavailable")
+    if isinstance(cur.get("weather_code"), bool):
+        raise WeatherError(502, "weather_unavailable")
+    cond, label = map_wmo(int(cur["weather_code"]))
+    daily = data.get("daily") if isinstance(data.get("daily"), dict) else {}
+    return {
+        "temp": _round_c(cur["temperature_2m"]),
+        "temp_min": _first_temp(daily.get("temperature_2m_min")),
+        "temp_max": _first_temp(daily.get("temperature_2m_max")),
+        "condition": cond,
+        "label": label,
+    }
+
+
+def _fetch_openweather(lat, lon):
+    key = (os.environ.get("OPENWEATHER_API_KEY") or "").strip()
+    if not key:
+        raise WeatherError(503, "openweather_key_missing")
+    q = urllib.parse.urlencode({
+        "lat": "%.4f" % lat,
+        "lon": "%.4f" % lon,
+        "units": "metric",
+        "appid": key,
+    })
+    data = _http_json("https://api.openweathermap.org/data/2.5/weather?" + q, 4)
+    main = data.get("main") if isinstance(data.get("main"), dict) else None
+    weather = data.get("weather")
+    if not main or "temp" not in main or not isinstance(weather, list) or not weather or not isinstance(weather[0], dict):
+        raise WeatherError(502, "weather_unavailable")
+    wid = weather[0].get("id")
+    if isinstance(wid, bool) or wid is None:
+        raise WeatherError(502, "weather_unavailable")
+    cond, label = map_owm(int(wid))
+    return {
+        "temp": _round_c(main["temp"]),
+        "temp_min": _opt_temp(main.get("temp_min")),
+        "temp_max": _opt_temp(main.get("temp_max")),
+        "condition": cond,
+        "label": label,
+    }
+
+
+def _weather_key(provider, lat, lon):
+    return "%s|%.4f|%.4f|%s|%s" % (provider, lat, lon, weather_timezone(), weather_place())
+
+
+def weather_response():
+    """GET /weather. Busca na hora (ou devolve o cache de WEATHER_CACHE_S, padrão 10 min)."""
+    provider = weather_provider_name()
+    if provider not in ("open-meteo", "openweather"):
+        return 400, {"ok": False, "error": "weather_provider"}
+    lat, lon = weather_lat_lon()
+    key = _weather_key(provider, lat, lon)
+    ttl = weather_cache_ttl()
+    now = time.time()
+    with lock:
+        c = _weather_cache
+        if ttl > 0 and c.get("body") and c.get("key") == key and now - float(c.get("at") or 0) < ttl:
+            out = dict(c["body"])
+            out["cached"] = True
+            return 200, out
+    try:
+        got = _fetch_open_meteo(lat, lon) if provider == "open-meteo" else _fetch_openweather(lat, lon)
+    except WeatherError as e:
+        print("[weather] falha %s" % e.error, flush=True)
+        return e.status, {"ok": False, "error": e.error}
+    except Exception:
+        print("[weather] falha weather_unavailable", flush=True)
+        return 502, {"ok": False, "error": "weather_unavailable"}
+    body = {
+        "ok": True,
+        "temp": got["temp"],
+        "temp_min": got["temp_min"],
+        "temp_max": got["temp_max"],
+        "condition": got["condition"],
+        "label": got["label"],
+        "place": weather_place(),
+        "provider": provider,
+        "fetched_at": int(time.time()),
+        "cached": False,
+    }
+    with lock:
+        stored = dict(body)
+        _weather_cache["at"] = time.time()
+        _weather_cache["key"] = key
+        _weather_cache["body"] = stored
+    print("[weather] fetch %s %.4f,%.4f %s" % (provider, lat, lon, body["condition"]), flush=True)
+    return 200, body
 
 
 def token_ok(header):
@@ -1227,10 +1504,13 @@ class H(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if p not in ("/state", "/taps", "/usage", "/notify", "/notify/next"):
+        if p not in ("/state", "/taps", "/usage", "/notify", "/notify/next", "/weather"):
             return self.send_json(404, {"error": "not found"})
         if not self.authed():
             return
+        if p == "/weather":
+            code, res = weather_response()
+            return self.send_json(code, res)
         if p == "/state":
             self.device_headers()
         with lock:

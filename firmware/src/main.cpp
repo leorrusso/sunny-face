@@ -24,9 +24,13 @@ static FaceConfig liveCfg;  // sticky: comeca nos defaults, so muda campo a camp
 static uint32_t lastRxId = 0;
 static bool seenRxId = false;
 
-// ---- telas: rosto <-> watchface ------------------------------------------
+// ---- telas: rosto <-> watchface; toque no relogio abre o tempo (0.7.0) -----
 // userView = o que o Leo escolheu arrastando (salvo na NVS).
 // peekUntil = rosto aparece por cima da watchface (recado novo / reacao remota).
+// Gesto do tempo: toque parado no RELOGIO (a watchface nao reagia e nao mandava
+// /tap). Nao mexe no toque do rosto (reacao), no toque duplo (uso), no toque da
+// notificacao (ack) nem no arrasto horizontal (troca rosto/relogio). Com o tempo
+// na tela, outro toque (depois de 500 ms) ou ~20 s volta ao relogio; arrasto so fecha.
 static View userView = VIEW_FACE;
 static uint32_t peekUntil = 0;
 static String lastText;            // ultimo texto do servidor ja visto
@@ -82,6 +86,25 @@ static uint32_t usageAskedAt = 0;     // toque duplo feito, esperando a resposta
 static String usageMsg;               // recado curto ("tente em 7 min")
 static uint32_t usageMsgUntil = 0;
 
+// Previsao: pedida so quando a tela abre. A resposta chega na task de rede.
+static bool weatherWait = false;
+static uint32_t weatherWaitSince = 0;
+
+static void openWeather(uint32_t now) {
+  face.showWeather(now);
+  lastTapUp = 0;
+  if (Net::status() == NET_ONLINE && !Net::otaActive()) {
+    weatherWait = true;
+    weatherWaitSince = now ? now : 1;
+    Net::queueWeather();
+    Serial.println("[ui] toque no relogio -> tempo");
+  } else {
+    weatherWait = false;
+    face.failWeather(now);
+    Serial.println("[ui] tempo sem rede");
+  }
+}
+
 // ---- notificacoes (0.6.0) ---------------------------------------------------
 // O servidor manda a 1a pendente em /state ("notify"). Mostra por ttl_s; toque
 // (ou arrasto) fecha antes. Os dois casos mandam POST /notify/ack.
@@ -119,7 +142,7 @@ static uint8_t readGesture() {
 static bool touchAllowed() { return Net::status() != NET_PORTAL && !Net::otaActive(); }
 
 static void doTapReaction(uint32_t now) {
-  if (face.notifyOn()) return;
+  if (face.notifyOn() || face.weatherOn()) return;
   if (face.view() != VIEW_FACE || !touchAllowed()) return;  // watchface: toque nao reage
   face.startReaction((Reaction)(tapCycle % RX_COUNT), now);
   tapCycle = (uint8_t)((tapCycle + 1) % RX_COUNT);
@@ -131,6 +154,12 @@ static void onSwipe(int dx, uint32_t now) {
   if (!touchAllowed()) return;
   if (face.notifyOn()) {  // arrastar tambem fecha a notificacao (sem trocar de tela)
     dismissNotify("swipe", now);
+    return;
+  }
+  if (face.weatherOn()) {  // fecha a previsao e fica na tela de baixo (o relogio)
+    face.hideWeather(now);
+    weatherWait = false;
+    Serial.println("[ui] arrasto fecha o tempo");
     return;
   }
   View shown = face.view();
@@ -158,7 +187,7 @@ static void handleTouch(uint32_t now) {
       gestChanged = false;
       dblCandidate = lastTapUp && (now - lastTapUp) <= DOUBLE_TAP_MS &&
                      abs(startX - lastTapX) <= DOUBLE_TAP_PX && abs(startY - lastTapY) <= DOUBLE_TAP_PX &&
-                     face.view() == VIEW_FACE && touchAllowed() && !face.notifyOn();
+                     face.view() == VIEW_FACE && touchAllowed() && !face.notifyOn() && !face.weatherOn();
     } else {
       uint8_t g = readGesture();
       if (g != gestStart) gestChanged = true;
@@ -178,6 +207,10 @@ static void handleTouch(uint32_t now) {
     if (!longFired && maxMove <= STILL_PX * 2 && now - touchStart >= LONG_PRESS_MS && !Net::otaActive()) {
       longFired = true;
       face.cancelReaction();
+      if (face.weatherOn()) {
+        face.hideWeather(now);
+        weatherWait = false;
+      }
       Net::startPortal();
     }
   } else if (touching) {
@@ -199,6 +232,15 @@ static void handleTouch(uint32_t now) {
       if (face.notifyOn()) {
         dismissNotify("tap", now);
         lastTapUp = 0;
+      } else if (face.weatherOn()) {
+        if (face.weatherTapCloses(now)) {
+          face.hideWeather(now);
+          weatherWait = false;
+          Serial.println("[ui] toque -> fecha tempo");
+        }
+        lastTapUp = 0;
+      } else if (face.view() == VIEW_WATCH && touchAllowed()) {
+        openWeather(now);
       } else if (face.view() == VIEW_FACE && touchAllowed()) {
         if (dblCandidate && !reacted) {
           lastTapUp = 0;  // um triplo nao vira dois duplos
@@ -387,10 +429,40 @@ void loop() {
     } else if (!blocked && ns == NET_ONLINE && rs.notifyId && rs.notifyId != notifShownId &&
                !recentlyAcked(rs.notifyId) && !face.notifyOn()) {
       notifShownId = rs.notifyId;
+      if (face.weatherOn()) {
+        face.hideWeather(now);
+        weatherWait = false;
+      }
       face.showNotify(notifySourceFromName(rs.notifySource.c_str()), notifyPrioFromName(rs.notifyPriority.c_str()),
                       rs.notifyTitle, rs.notifyText, rs.notifyTtl * 1000UL, rs.notifyPending, now);
       Serial.printf("[notify] #%lu %s: %s\n", (unsigned long)rs.notifyId, rs.notifySource.c_str(),
                     rs.notifyTitle.c_str());
+    }
+  }
+
+  // previsao: resultado do GET /weather, desiste se demorar, some sozinha
+  {
+    Net::WeatherInfo wi;
+    if (Net::takeWeather(wi)) {
+      weatherWait = false;
+      if (face.weatherOn()) {
+        if (wi.ok)
+          face.setWeather(wi.temp, wi.hasMin, wi.tempMin, wi.hasMax, wi.tempMax, wi.condition, wi.label,
+                          wi.place, now);
+        else
+          face.failWeather(now);
+      }
+    }
+    bool blocked = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
+    if (blocked && face.weatherOn()) {
+      face.hideWeather(now);
+      weatherWait = false;
+    } else if (face.weatherOn() && weatherWait && weatherWaitSince && now - weatherWaitSince > 10000) {
+      weatherWait = false;
+      face.failWeather(now);
+    } else if (face.weatherOn() && face.weatherExpired(now)) {
+      face.hideWeather(now);
+      weatherWait = false;
     }
   }
 

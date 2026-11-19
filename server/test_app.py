@@ -426,5 +426,207 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 401)
         self.req("/notify/clear", "POST", {}, token=self.token)
 
+    def test_weather_codes_and_endpoint(self):
+        cases_wmo = [
+            (0, "clear", "Sol"), (1, "partly", "Sol e nuvens"), (2, "partly", "Sol e nuvens"),
+            (3, "cloudy", "Nublado"), (45, "fog", "Neblina"), (48, "fog", "Neblina"),
+            (51, "drizzle", "Garoa"), (57, "drizzle", "Garoa"),
+            (61, "rain", "Chuva"), (67, "rain", "Chuva"), (80, "rain", "Chuva"), (82, "rain", "Chuva"),
+            (71, "snow", "Neve"), (86, "snow", "Neve"),
+            (95, "storm", "Tempestade"), (96, "storm", "Tempestade"), (99, "storm", "Tempestade"),
+            (999, "cloudy", "Nublado"),
+        ]
+        for code, cond, label in cases_wmo:
+            self.assertEqual(self.mod.map_wmo(code), (cond, label), code)
+        cases_owm = [
+            (200, "storm", "Tempestade"), (232, "storm", "Tempestade"),
+            (300, "drizzle", "Garoa"), (321, "drizzle", "Garoa"),
+            (500, "rain", "Chuva"), (531, "rain", "Chuva"),
+            (600, "snow", "Neve"), (622, "snow", "Neve"),
+            (701, "fog", "Neblina"), (741, "fog", "Neblina"),
+            (771, "storm", "Tempestade"), (781, "storm", "Tempestade"),
+            (800, "clear", "Sol"), (801, "partly", "Sol e nuvens"), (802, "partly", "Sol e nuvens"),
+            (803, "cloudy", "Nublado"), (804, "cloudy", "Nublado"),
+            (999, "cloudy", "Nublado"),
+        ]
+        for code, cond, label in cases_owm:
+            self.assertEqual(self.mod.map_owm(code), (cond, label), code)
+        self.assertEqual(self.mod._round_c(26.5), 27)
+        self.assertEqual(self.mod._round_c(26.4), 26)
+        self.assertEqual(self.mod._round_c(-1.5), -2)
+        self.assertEqual(self.mod._round_c(0), 0)
+
+        saved = {k: os.environ.get(k) for k in (
+            "WEATHER_LAT", "WEATHER_LON", "WEATHER_PROVIDER", "WEATHER_PLACE",
+            "WEATHER_TIMEZONE", "WEATHER_CACHE_S", "OPENWEATHER_API_KEY")}
+
+        def restore_env():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        calls = []
+
+        class FakeResp:
+            def __init__(self, payload, status=200):
+                self._raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+                self.status = status
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self, n=-1):
+                return self._raw
+
+        def fake_urlopen(req, timeout=0):
+            calls.append(req.full_url)
+            url = req.full_url
+            if "open-meteo" in url and "weather_code=95" in url:
+                pass
+            payload = getattr(fake_urlopen, "payload", None)
+            if payload is None:
+                raise urllib.error.URLError("timed out")
+            if getattr(fake_urlopen, "boom", False):
+                raise urllib.error.URLError("timed out appid=super-secret-key")
+            return FakeResp(payload)
+
+        orig = self.mod._urlopen
+        self.mod._urlopen = fake_urlopen
+        self.mod._weather_cache = {"at": 0.0, "key": "", "body": None}
+        try:
+            self.assertEqual(self.req("/weather")[0], 401)
+            self.assertEqual(self.req("/weather", token="wrong")[0], 401)
+            code, tok, _ = self.req("/notify/token", "POST", {}, token=self.token)
+            self.assertEqual(code, 200)
+            self.assertEqual(self.req("/weather", token=tok["notify_token"])[0], 401)
+            self.req("/notify/token", "POST", {"clear": True}, token=self.token)
+
+            os.environ.pop("WEATHER_LAT", None)
+            os.environ.pop("WEATHER_LON", None)
+            os.environ["WEATHER_PROVIDER"] = "open-meteo"
+            os.environ.pop("WEATHER_PLACE", None)
+            os.environ.pop("OPENWEATHER_API_KEY", None)
+            self.mod._weather_cache = {"at": 0.0, "key": "", "body": None}
+            fake_urlopen.payload = {
+                "current": {"temperature_2m": 26.4, "weather_code": 95},
+                "daily": {"temperature_2m_min": [18.2], "temperature_2m_max": [29.6]},
+            }
+            fake_urlopen.boom = False
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 200, body)
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["temp"], 26)
+            self.assertEqual(body["temp_min"], 18)
+            self.assertEqual(body["temp_max"], 30)
+            self.assertEqual(body["condition"], "storm")
+            self.assertEqual(body["label"], "Tempestade")
+            self.assertEqual(body["place"], "Cotia")
+            self.assertEqual(body["provider"], "open-meteo")
+            self.assertFalse(body["cached"])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("latitude=-23.6036", calls[0])
+            self.assertIn("longitude=-46.9192", calls[0])
+            self.assertIn("America", calls[0])
+            self.assertNotIn("appid", calls[0])
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertTrue(body["cached"])
+            self.assertEqual(body["condition"], "storm")
+            self.assertEqual(len(calls), 1)
+
+            self.mod._weather_cache["at"] = time.time() - 1000
+            fake_urlopen.payload = {
+                "current": {"temperature_2m": 0.0, "weather_code": 0},
+                "daily": {"temperature_2m_min": [-1.5], "temperature_2m_max": [0.4]},
+            }
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body["temp"], 0)
+            self.assertEqual(body["temp_min"], -2)
+            self.assertEqual(body["temp_max"], 0)
+            self.assertEqual(body["condition"], "clear")
+            self.assertFalse(body["cached"])
+            self.assertEqual(len(calls), 2)
+
+            os.environ["WEATHER_CACHE_S"] = "0"
+            os.environ["WEATHER_LAT"] = "-23.5"
+            os.environ["WEATHER_PLACE"] = "Casa"
+            fake_urlopen.payload = {
+                "current": {"temperature_2m": 26.5, "weather_code": 2},
+                "daily": {"temperature_2m_min": [None], "temperature_2m_max": []},
+            }
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(body["temp"], 27)
+            self.assertEqual(body["condition"], "partly")
+            self.assertEqual(body["label"], "Sol e nuvens")
+            self.assertIsNone(body["temp_min"])
+            self.assertIsNone(body["temp_max"])
+            self.assertEqual(body["place"], "Casa")
+            self.assertFalse(body["cached"])
+            self.assertIn("latitude=-23.5000", calls[-1])
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertFalse(body["cached"])
+            self.assertEqual(len(calls), 4)
+
+            fake_urlopen.boom = True
+            os.environ["WEATHER_PROVIDER"] = "open-meteo"
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 502)
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["error"], "weather_unavailable")
+            self.assertNotIn("super-secret-key", json.dumps(body))
+
+            fake_urlopen.payload = {"not": "weather"}
+            fake_urlopen.boom = False
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 502)
+
+            os.environ["WEATHER_PROVIDER"] = "nope"
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 400)
+            self.assertEqual(body["error"], "weather_provider")
+
+            os.environ["WEATHER_PROVIDER"] = "openweather"
+            os.environ.pop("OPENWEATHER_API_KEY", None)
+            before = len(calls)
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 503)
+            self.assertEqual(body["error"], "openweather_key_missing")
+            self.assertEqual(len(calls), before)
+
+            os.environ["OPENWEATHER_API_KEY"] = "super-secret-key"
+            os.environ["WEATHER_LAT"] = "-23.6036"
+            os.environ["WEATHER_LON"] = "-46.9192"
+            os.environ["WEATHER_PLACE"] = "Cotia"
+            os.environ["WEATHER_CACHE_S"] = "600"
+            self.mod._weather_cache = {"at": 0.0, "key": "", "body": None}
+            fake_urlopen.payload = {
+                "main": {"temp": 21.2, "temp_min": 17.5, "temp_max": 24.0},
+                "weather": [{"id": 500, "main": "Rain"}],
+            }
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body["condition"], "rain")
+            self.assertEqual(body["label"], "Chuva")
+            self.assertEqual(body["temp"], 21)
+            self.assertEqual(body["temp_min"], 18)
+            self.assertEqual(body["temp_max"], 24)
+            self.assertEqual(body["provider"], "openweather")
+            self.assertIn("appid=super-secret-key", calls[-1])
+            self.assertNotIn("super-secret-key", json.dumps(body))
+            self.assertNotIn("super-secret-key", json.dumps(self.mod._weather_cache))
+            # coordenada invalida cai no padrao de Cotia
+            os.environ["WEATHER_LAT"] = "abc"
+            os.environ["WEATHER_CACHE_S"] = "0"
+            code, body, _ = self.req("/weather", token=self.token)
+            self.assertEqual(code, 200, body)
+            self.assertIn("lat=-23.6036", calls[-1])
+        finally:
+            self.mod._urlopen = orig
+            self.mod._weather_cache = {"at": 0.0, "key": "", "body": None}
+            restore_env()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

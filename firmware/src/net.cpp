@@ -56,6 +56,42 @@ volatile uint8_t usageResult = UR_NONE;
 volatile uint32_t usageRetryIn = 0;
 bool timeStarted = false;
 
+// previsao (GET /weather): um pedido por vez, resposta lida no loop da tela
+constexpr uint16_t WEATHER_HTTP_MS = 6000;
+volatile bool weatherPending = false;
+volatile uint32_t weatherGen = 0;
+Net::WeatherInfo weatherSlot;
+volatile bool weatherReady = false;
+
+static void copyFit(char* dst, size_t n, const char* src) {
+  if (!src) src = "";
+  size_t i = 0;
+  while (src[i] && i + 1 < n) {
+    unsigned char c = (unsigned char)src[i];
+    size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+    if (i + len >= n) break;
+    bool ok = true;
+    for (size_t k = 0; k < len; k++)
+      if (!src[i + k]) {
+        ok = false;
+        break;
+      }
+    if (!ok) break;
+    for (size_t k = 0; k < len; k++) dst[i + k] = src[i + k];
+    i += len;
+  }
+  dst[i] = 0;
+}
+
+static bool readTemp(JsonVariantConst v, int& out) {
+  if (v.isNull() || v.is<bool>()) return false;
+  if (!(v.is<int>() || v.is<long>() || v.is<float>() || v.is<double>())) return false;
+  float f = v.as<float>();
+  if (f != f) return false;  // NaN
+  out = (int)(f >= 0.f ? f + 0.5f : f - 0.5f);
+  return true;
+}
+
 // acks de notificacao (fila pequena; a task de rede manda)
 struct AckItem { uint32_t id; char reason[8]; };
 constexpr int ACK_Q = 4;
@@ -141,7 +177,7 @@ uint32_t parseUntil(JsonVariantConst v) {
   return 0;
 }
 
-bool doRequest(HTTPClient& http, WiFiClient*& cli, const String& url) {
+bool doRequest(HTTPClient& http, WiFiClient*& cli, const String& url, uint16_t timeoutMs = HTTP_TIMEOUT_MS) {
   static WiFiClientSecure tls;
   static WiFiClient plain;
   if (url.startsWith("https://")) {
@@ -150,8 +186,8 @@ bool doRequest(HTTPClient& http, WiFiClient*& cli, const String& url) {
   } else {
     cli = &plain;  // http:// so faz sentido em rede local
   }
-  http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(timeoutMs);
+  http.setTimeout(timeoutMs);
   if (!http.begin(*cli, url)) return false;
   http.addHeader("Accept", "application/json");
   http.addHeader("X-Sunny-Device", ap);
@@ -321,6 +357,61 @@ void postUsageRefresh(int x, int y) {
   usageResultNew = true;
 }
 
+// GET {base}/weather — so quando a tela de previsao abre. Bloqueia a task de rede
+// por no maximo WEATHER_HTTP_MS (o /state espera); o cache do servidor deixa o
+// segundo toque rapido.
+void fetchWeather() {
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  uint32_t gen = weatherGen;
+  xSemaphoreGive(mtx);
+
+  Net::WeatherInfo info;
+  HTTPClient http;
+  WiFiClient* cli = nullptr;
+  int code = -1;
+  if (doRequest(http, cli, endpoint("/weather"), WEATHER_HTTP_MS)) {
+    code = http.GET();
+    int sz = http.getSize();
+    if (code == 200 && (sz < 0 || sz < 4096)) {
+      String body = http.getString();
+      if (body.length() > 0 && body.length() < 4096) {
+        JsonDocument doc;
+        if (!deserializeJson(doc, body) && (doc["ok"] | false)) {
+          int t = 0;
+          if (readTemp(doc["temp"], t)) {
+            info.ok = true;
+            info.temp = t;
+            int m = 0;
+            if (readTemp(doc["temp_min"], m)) {
+              info.hasMin = true;
+              info.tempMin = m;
+            }
+            if (readTemp(doc["temp_max"], m)) {
+              info.hasMax = true;
+              info.tempMax = m;
+            }
+            const char* cond = doc["condition"] | "";
+            const char* label = doc["label"] | "";
+            const char* place = doc["place"] | "";
+            copyFit(info.condition, sizeof(info.condition), cond);
+            copyFit(info.label, sizeof(info.label), label);
+            copyFit(info.place, sizeof(info.place), place);
+          }
+        }
+      }
+    }
+    http.end();
+  }
+  Serial.printf("[weather] HTTP %d ok=%d %s\n", code, info.ok ? 1 : 0, info.condition);
+
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  if (gen == weatherGen) {
+    weatherSlot = info;
+    weatherReady = true;
+  }
+  xSemaphoreGive(mtx);
+}
+
 // POST {base}/notify/ack — a resposta ja traz a proxima notificacao (sem esperar o poll)
 void postNotifyAck(uint32_t id, const char* reason) {
   HTTPClient http;
@@ -480,6 +571,10 @@ void netTask(void*) {
         usagePending = false;
         postUsageRefresh(usageX, usageY);
       }
+      if (weatherPending) {
+        weatherPending = false;
+        fetchWeather();
+      }
       while (ackHead != ackTail) {
         AckItem it;
         portENTER_CRITICAL(&ackMux);
@@ -625,6 +720,25 @@ void queueUsageRefresh(int x, int y) {
   usageX = x;
   usageY = y;
   usagePending = true;
+}
+
+void queueWeather() {
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  weatherGen++;
+  weatherReady = false;
+  xSemaphoreGive(mtx);
+  weatherPending = true;
+}
+
+bool takeWeather(WeatherInfo& out) {
+  xSemaphoreTake(mtx, portMAX_DELAY);
+  bool r = weatherReady;
+  if (r) {
+    out = weatherSlot;
+    weatherReady = false;
+  }
+  xSemaphoreGive(mtx);
+  return r;
 }
 
 bool takeUsageResult(UsageResult& r, uint32_t& retryIn) {

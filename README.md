@@ -22,12 +22,16 @@ Gmail / Teams / Grokbot
                      toque / timeout / swipe
                                 ▼
                            POST /notify/ack
+
+Toque no relógio ──GET /weather──► servidor (Open-Meteo, cache ~10 min)
 ```
 
 1. Um workflow n8n (ou um `curl` / o CLI `sunny-face --notify`) faz `POST /notify` no servidor.
 2. O servidor guarda o aviso numa fila (até 10 itens, com prioridade e `dedup_key`).
 3. A placa consulta `GET /state` a cada 3 s; se houver `notify`, abre a tela (ícone + título + texto, anel do tempo).
 4. Toque (ou o fim do `ttl_s`) manda `POST /notify/ack` e a próxima da fila aparece.
+
+**Gesto da previsão (0.7.0):** um toque parado no **relógio** abre a tela do tempo. Esse toque era vazio desde a 0.4.0 (não reagia e não mandava `POST /tap`), então não muda o toque no rosto (reação), o toque duplo no rosto (atualizar o uso), o toque na notificação (ack) nem o arrasto horizontal (troca rosto/relógio). Outro toque, depois de meio segundo, ou cerca de 20 s, volta ao relógio. Arrastar com o tempo na tela só fecha a previsão.
 
 Wi-Fi, URL do servidor e token **não ficam no código**. A placa abre um portal cativo (`Sunny-XXXX`, `http://192.168.4.1`) na primeira vez. Veja o modelo em [`firmware/include/config.example.h`](firmware/include/config.example.h) — o `config.h` real está no `.gitignore`.
 
@@ -61,8 +65,31 @@ Todos autenticados com `Authorization: Bearer <TOKEN>`, salvo `/health` (aberto)
 | `POST` | `/firmware/publish` | Publica uma versão já enviada |
 | `POST` | `/ota` | Pede para a placa conferir o firmware agora |
 | `GET`/`POST` | `/usage`, `/usage/refresh` | Anel de uso semanal |
+| `GET` | `/weather` | Previsão sob demanda (cache curto; a placa pede ao abrir a tela) |
 
 Na box, o helper `sunny-face` fala com esses mesmos endpoints (`--publish`, `--ota`, `--notify`, `--get`, `--usage`, …), lendo `SUNNY_FACE_URL` e `SUNNY_FACE_TOKEN` do ambiente.
+
+### Previsão (`GET /weather`)
+
+Mesma autenticação do `GET /state` (o token restrito do `/notify` **não** serve). A placa chama ao tocar no relógio; o servidor busca na hora e guarda a resposta por `WEATHER_CACHE_S` (padrão 600 s, 10 min) para não martelar a API. Não há polling nem workflow n8n.
+
+| Variável | Padrão | Função |
+| --- | --- | --- |
+| `WEATHER_LAT` | `-23.6036` | Latitude (Cotia, SP) |
+| `WEATHER_LON` | `-46.9192` | Longitude (Cotia, SP) |
+| `WEATHER_PROVIDER` | `open-meteo` | `open-meteo` (sem chave) ou `openweather` |
+| `OPENWEATHER_API_KEY` | vazio | Só se o provedor for `openweather`. Nunca no git |
+| `WEATHER_PLACE` | `Cotia` | Nome curto devolvido no JSON |
+| `WEATHER_TIMEZONE` | `America/Sao_Paulo` | Dia local do Open-Meteo (mín/máx) |
+| `WEATHER_CACHE_S` | `600` | Cache em memória, 0–3600 s. `0` desliga |
+
+A resposta (exemplo) é pequena, para a placa:
+
+```json
+{"ok":true,"temp":26,"temp_min":18,"temp_max":30,"condition":"storm","label":"Tempestade","place":"Cotia","provider":"open-meteo","cached":false}
+```
+
+`condition` é um destes: `clear` (Sol), `partly` (Sol e nuvens), `cloudy` (Nublado), `fog` (Neblina), `drizzle` (Garoa), `rain` (Chuva), `snow` (Neve), `storm` (Tempestade). Códigos WMO do Open-Meteo e ids do OpenWeather são mapeados para esse conjunto. No Open-Meteo, mín/máx são os do dia; no OpenWeather vêm de `main.temp_min` / `temp_max` do tempo atual. Se a chave do OpenWeather faltar, a resposta é `503` com `error: openweather_key_missing`. Provedor desconhecido: `400`. API fora: `502` com `error: weather_unavailable` — a placa mostra "sem previsão agora" (também enquanto o servidor no ar ainda não tiver este endpoint).
 
 ## Como compilar e gravar
 
@@ -79,14 +106,14 @@ pio run
 # binário da app: .pio/build/sunny-face/firmware.bin
 ```
 
-A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.6.0`), com fallback em `firmware/VERSION`.
+A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.7.0`), com fallback em `firmware/VERSION`.
 
 ### OTA (recomendado, se a placa já tem Wi-Fi)
 
 Com o helper, depois de compilar:
 
 ```bash
-sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.6.0
+sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.7.0
 sunny-face --ota
 ```
 
@@ -144,6 +171,7 @@ Os secrets **não são criados por este repositório**. Cadastre você mesmo em 
 - **0.4.0** — watchface (relógio), troca por gesto de arrastar.
 - **0.5.0** — anel de uso semanal no rosto, toque duplo → refresh via webhook da rotina.
 - **0.6.0** (19/11/2026, America/Sao_Paulo) — tela de notificações, endpoints `/notify`, firmware gravado na placa por OTA, servidor com `/notify` redeployado no Coolify.
+- **0.7.0** — terceira tela: previsão do tempo. Toque no relógio pede `GET /weather` (Open-Meteo em Cotia, cache de 10 min). O servidor precisa ser redeployado para o endpoint existir; até lá a placa mostra "sem previsão agora".
 - Reconexão do Gmail no n8n **com permissão de leitura**, feita pelo Leo.
 
 ## Pendências

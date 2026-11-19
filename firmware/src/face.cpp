@@ -516,6 +516,7 @@ void Face::drawUsage(uint32_t now, bool clockShown) {
 
 void Face::render(uint32_t now) {
   if (_nOn) drawNotify(now);
+  else if (_wOn) drawWeather(now);
   else if (_view == VIEW_WATCH) drawWatch(now);
   else drawFace(now);
   present(now);

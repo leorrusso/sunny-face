@@ -68,6 +68,21 @@ void queueUsageRefresh(int x, int y);  // POST /tap {"event":"usage_refresh"} (t
 bool takeUsageResult(UsageResult& r, uint32_t& retryIn);
 // Confirma a notificacao (POST /notify/ack). reason: "tap" | "timeout" | "swipe".
 void queueNotifyAck(uint32_t id, const char* reason);
+
+// Previsao sob demanda (GET /weather), pedida quando o relogio e tocado.
+struct WeatherInfo {
+  bool ok = false;
+  int temp = 0;
+  bool hasMin = false;
+  bool hasMax = false;
+  int tempMin = 0;
+  int tempMax = 0;
+  char condition[16] = {0};
+  char label[48] = {0};
+  char place[32] = {0};
+};
+void queueWeather();
+bool takeWeather(WeatherInfo& out);  // true uma vez por resposta
 bool otaActive();                 // baixando/gravando firmware novo
 int otaProgress();                // 0..100
 }
