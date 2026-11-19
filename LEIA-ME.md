@@ -65,9 +65,10 @@ Para mudar depois: **segure o dedo na tela por 4 segundos** e o portal Sunny-XXX
 - **Sem URL configurada**: mostra "Falta a URL. Segure 4s p/ configurar".
 - Ela pergunta o estado ao servidor a cada 3 segundos (`GET /state`), inclusive um objeto opcional `config` (cor, tema, relógio e reação remota). Mudanças valem no próximo poll, sem gravar a placa de novo.
 - **Arrastar para o lado (esquerda ou direita)** troca o rosto pela **watchface** (relógio); arrastar de novo volta ao rosto. A troca desliza (~0,3 s). A última tela escolhida fica salva e volta depois de reiniciar. Arrasto não conta como toque (não reage, não manda `POST /tap`) e não abre o portal.
+- **Arrastar para cima ou para baixo** (desde a 0.8.0), no rosto ou no relógio, abre a tela de **bolas**. O critério é o mesmo do arrasto de lado: mais de 60 px, mais vertical que horizontal, em menos de 0,9 s. Na tela de bolas, outro arrasto (qualquer direção) volta para a tela anterior. Toque ali não reage e não manda `POST /tap`. Inclinar a placa faz as bolas rolarem (acelerômetro); sacudir espalha. A hora `HH:MM` fica no centro. Detalhes na seção 11.
 - **Watchface** (desde a 0.4.0): hora grande `HH:MM` (dois-pontos na cor de destaque, pulsando a cada segundo), anel dos segundos correndo suave na borda com um pontinho na ponta, 12 marcas das horas, dia e data em pt-BR (`qua, 18 nov`), olhinhos da Sunny em miniatura no topo (seguem a expressão do servidor e piscam) e ícone de Wi-Fi embaixo (cor de destaque = online, cinza = conectando, riscado = offline). Segue tema claro/escuro e cor de destaque do `config`. Sem hora do NTP ainda: `--:--` e "acertando a hora...".
-  - **Recado novo** (`text` diferente do último) enquanto está no relógio: o rosto aparece sozinho para mostrar a legenda inteira, por até 15 s (mínimo 4 s; volta antes se o texto sumir/expirar) e depois desliza de volta ao relógio. Se o texto continuar valendo, o relógio mostra uma linha dele embaixo da data.
-  - **Reação remota** (`config.reaction`) no relógio: o rosto aparece, faz a reação e volta (~2,8 s).
+  - **Recado novo** (`text` diferente do último) enquanto está no relógio ou nas bolas: o rosto aparece sozinho para mostrar a legenda inteira, por até 15 s (mínimo 4 s; volta antes se o texto sumir/expirar) e depois desliza de volta. Se o texto continuar valendo, o relógio mostra uma linha dele embaixo da data.
+  - **Reação remota** (`config.reaction`) no relógio ou nas bolas: o rosto aparece, faz a reação e volta (~2,8 s).
   - **Toque no relógio** (desde a 0.7.0) abre a previsão do tempo. Antes esse toque não fazia nada (não reagia nem mandava `/tap`); por isso ele não interfere no toque do rosto, no toque duplo do uso, no ack da notificação nem no arrasto. Segurar 4 s parado continua abrindo o portal.
   - Portal, "Falta a URL" e atualização OTA sempre aparecem no rosto.
   - Prévias: `preview/watch_light.png`, `preview/watch_dark.png`, `preview/watch_recado.png`, `preview/watch_offline.png` (folha: `preview/watch.png`).
@@ -272,10 +273,20 @@ n8n: `n8n/README.md` e `n8n/sunny-notify-email-gmail.workflow.json`.
 
 **Gesto.** Com o relógio na tela, um toque parado (o mesmo critério do toque: movimento ≤ 28 px e < 800 ms, sem ser arrasto e sem ser o segurar de 4 s) abre a previsão. A placa faz `GET /weather` nessa hora — não consulta no poll de 3 s.
 
-Por que esse toque: o toque no relógio não tinha função. O toque no rosto continua sendo a reação (`POST /tap`), o segundo toque rápido no rosto continua pedindo o uso, o toque na notificação continua confirmando, e o arrasto horizontal continua trocando rosto e relógio.
+Por que esse toque: o toque no relógio não tinha função. O toque no rosto continua sendo a reação (`POST /tap`), o segundo toque rápido no rosto continua pedindo o uso, o toque na notificação continua confirmando, e o arrasto horizontal continua trocando rosto e relógio. O arrasto vertical, que desde a 0.8.0 abre as bolas, com a previsão aberta só fecha a previsão — não troca de tela.
 
 Para voltar: outro toque (o segundo de um toque duplo, dentro de 500 ms, é ignorado para a tela não piscar) ou cerca de 20 s. Arrastar fecha a previsão e **fica no relógio**. Notificação nova, portal, "Falta a URL" e OTA também fecham.
 
 **Na tela.** Ícone simples (sol, sol e nuvens, nuvem, neblina, garoa, chuva, neve, raio), temperatura grande, rótulo em pt-BR e, quando o servidor manda, mín/máx do dia. Enquanto busca: "buscando o tempo...". Se o endpoint não existir ainda (servidor antigo), a rede falhar ou a API não responder: "sem previsão agora". O anel da borda esvazia até o fim do tempo na tela.
 
 **Servidor.** `GET /weather` com o mesmo `Authorization: Bearer <token>` do `/state`. Busca na hora (Open-Meteo por padrão, sem chave, em Cotia: latitude `-23.6036`, longitude `-46.9192`) e cacheia cerca de 10 min. Variáveis: `WEATHER_LAT`, `WEATHER_LON`, `WEATHER_PROVIDER` (`open-meteo` ou `openweather`), `OPENWEATHER_API_KEY` (só no ambiente, nunca no git), `WEATHER_PLACE`, `WEATHER_TIMEZONE`, `WEATHER_CACHE_S`. Detalhes e o formato do JSON estão no `README.md`.
+
+## 11. Bolas por inclinação — desde a 0.8.0
+
+Quarta tela. O QMI8658 (acelerômetro no mesmo I2C do toque, GPIO6/GPIO7) não era inicializado até esta versão; agora liga só enquanto as bolas estão na frente.
+
+**Como chegar.** No rosto ou no relógio, arraste o dedo para cima ou para baixo. A tela desliza na vertical (~0,3 s). Arrastar para o lado continua só trocando rosto e relógio. Com a previsão ou uma notificação aberta, o arrasto apenas fecha essa camada, como antes.
+
+**Como voltar.** Qualquer arrasto na tela de bolas volta para a tela de onde você veio. Se a placa reiniciou já nas bolas, o arrasto volta para o relógio. A escolha fica na memória da placa.
+
+**Na tela.** Sete bolas coloridas rolam dentro do círculo, batem na borda e umas nas outras, e contornam a hora no centro (`HH:MM`, dois-pontos na cor de destaque — sem hora do NTP ainda, `--:--`). Seguem o tema claro/escuro e a cor de destaque. Sacudir a placa joga as bolas para fora. Quando elas param e a inclinação não muda, a física para e a imagem só é redesenhada quando o minuto (ou o piscar dos dois-pontos) muda. Toque parado não faz nada. Segurar 4 s abre o portal. Portal, "Falta a URL" e OTA continuam aparecendo no rosto; recado novo e reação remota também trazem o rosto e depois devolvem as bolas.

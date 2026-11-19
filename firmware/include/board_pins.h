@@ -11,7 +11,7 @@
 #define PIN_LCD_RST  14
 #define PIN_LCD_BL    2
 
-// Touch CST816S (I2C compartilhado com o IMU QMI8658)
+// Touch CST816S (0x15) e IMU QMI8658 (0x6A ou 0x6B), o mesmo I2C
 #define PIN_I2C_SDA   6
 #define PIN_I2C_SCL   7
 #define PIN_TP_INT    5

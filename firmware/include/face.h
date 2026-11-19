@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "balls.h"
 #include "display.h"
 
 // Expressoes suportadas (nomes iguais aos do JSON do endpoint)
@@ -44,9 +45,10 @@ struct FaceConfig {
   bool clock = false;          // relogio HH:MM no idle sem legenda
 };
 
-// Telas: rosto (padrao) ou watchface (arrastar para o lado alterna).
+// Telas salvas na NVS: rosto, relogio, bolas (0.8.0).
+// Arrasto horizontal alterna rosto <-> relogio. Arrasto vertical abre as bolas.
 // A previsao (0.7.0) nao e uma View salva: e um overlay por cima do relogio.
-enum View : uint8_t { VIEW_FACE = 0, VIEW_WATCH = 1 };
+enum View : uint8_t { VIEW_FACE = 0, VIEW_WATCH = 1, VIEW_BALLS = 2 };
 
 // Condicoes do GET /weather. O servidor manda o nome; o rotulo pt-BR vem junto.
 enum WeatherCond : uint8_t {
@@ -102,9 +104,9 @@ class Face {
   void update(uint32_t nowMs);           // avanca animacao
   void render(uint32_t nowMs);           // desenha no sprite e envia para a tela
 
-  // Watchface. dir: +1 = tela nova entra pela direita (arrastou p/ esquerda),
-  // -1 = entra pela esquerda, 0 = troca sem animacao.
-  void setView(View v, int dir, uint32_t nowMs);
+  // dir: +1 = tela nova entra pela direita (ou por baixo, se vertical),
+  // -1 = entra pela esquerda (ou por cima), 0 = troca sem animacao.
+  void setView(View v, int dir, uint32_t nowMs, bool vertical = false);
   View view() const { return _view; }
   void setWatchNet(WatchNet n) { _wnet = n; }
 
@@ -154,6 +156,7 @@ class Face {
   void armWeather(uint32_t now, uint32_t spanMs);
   void ensureWeather(uint32_t now, uint32_t minLeftMs);
   void snapshotForSlide(int dir, uint32_t now);
+  bool drawBalls(uint32_t now, bool force);
 
   LGFX* _lcd = nullptr;
   LGFX_Sprite _spr;
@@ -167,6 +170,9 @@ class Face {
   bool _oldOk = false;
   uint32_t _slideStart = 0;
   int _slideDir = 0;
+  bool _slideVert = false;
+  bool _ballsHold = false;
+  Balls _balls;
   bool _offline = false;
   int _progress = -1;
   float _usage = -1.f;

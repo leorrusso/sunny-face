@@ -14,7 +14,7 @@ struct RemoteState {
   bool cfgAccent = false;
   bool cfgTheme = false;
   bool cfgClock = false;
-  bool cfgView = false;   // config.view opcional: "face" | "watch"
+  bool cfgView = false;   // config.view opcional: "face" | "watch" | "balls"
   String view;
   uint32_t accent = 0x7C3AED;
   bool dark = false;

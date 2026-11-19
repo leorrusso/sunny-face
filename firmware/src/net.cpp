@@ -252,7 +252,9 @@ void poll(int& fails) {
           String v = c["view"].as<const char*>();
           v.trim();
           v.toLowerCase();
-          s.view = (v == "watch" || v == "relogio" || v == "relógio") ? "watch" : "face";
+          if (v == "watch" || v == "relogio" || v == "relógio") s.view = "watch";
+          else if (v == "balls" || v == "bolas") s.view = "balls";
+          else s.view = "face";
           s.cfgView = true;
         }
         if (c["reaction"].is<JsonObject>()) {

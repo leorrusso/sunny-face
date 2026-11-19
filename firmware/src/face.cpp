@@ -126,6 +126,7 @@ bool Face::begin(LGFX* lcd) {
   }
   _cur = _tgt = kTargets[EX_IDLE];
   _nextBlink = millis() + 1500;
+  _balls.begin();
   return true;
 }
 
@@ -514,11 +515,22 @@ void Face::drawUsage(uint32_t now, bool clockShown) {
   _spr.drawString(txt, CX, clockShown ? 196 : 210);
 }
 
+bool Face::drawBalls(uint32_t now, bool force) {
+  (void)now;
+  return _balls.draw(_spr, _bg, _ink, _accent, _muted, force);
+}
+
 void Face::render(uint32_t now) {
+  bool showBalls = _view == VIEW_BALLS && !_nOn && !_wOn;
+  _balls.setActive(showBalls);
+  bool sliding = _slideDir && (uint32_t)(now - _slideStart) < SLIDE_MS;
+  _ballsHold = false;
   if (_nOn) drawNotify(now);
   else if (_wOn) drawWeather(now);
+  else if (_view == VIEW_BALLS) _ballsHold = !drawBalls(now, sliding);
   else if (_view == VIEW_WATCH) drawWatch(now);
   else drawFace(now);
+  if (sliding) _ballsHold = false;
   present(now);
 }
 
@@ -586,7 +598,7 @@ void Face::snapshotForSlide(int dir, uint32_t now) {
   }
 }
 
-void Face::setView(View v, int dir, uint32_t now) {
+void Face::setView(View v, int dir, uint32_t now, bool vertical) {
   if (v == _view) return;
   _view = v;
   if (_nOn) return;  // notificacao na frente: troca por tras, sem animar
@@ -595,9 +607,11 @@ void Face::setView(View v, int dir, uint32_t now) {
     memcpy(_old->getBuffer(), _spr.getBuffer(), _spr.bufferLength());
     _oldOk = true;
     _slideDir = dir > 0 ? 1 : -1;
+    _slideVert = vertical;
     _slideStart = now;
   } else {
     _slideDir = 0;
+    _slideVert = false;
   }
 }
 
@@ -605,13 +619,26 @@ void Face::present(uint32_t now) {
   if (_slideDir && _oldOk && now - _slideStart < SLIDE_MS) {
     float t = (now - _slideStart) / (float)SLIDE_MS;
     float e = 1.f - (1.f - t) * (1.f - t) * (1.f - t);  // ease-out cubic
-    int x = (int)(_slideDir * 240 * (1.f - e));
+    int along = (int)(_slideDir * 240 * (1.f - e));
+    int nx = 0, ny = 0, ox = 0, oy = 0;
+    if (_slideVert) {
+      ny = along;
+      oy = along - _slideDir * 240;
+    } else {
+      nx = along;
+      ox = along - _slideDir * 240;
+    }
     // as duas juntas cobrem a tela inteira -> sem rastro nem flicker
-    _old->pushSprite(_lcd, x - _slideDir * 240, 0);
-    _spr.pushSprite(_lcd, x, 0);
+    _old->pushSprite(_lcd, ox, oy);
+    _spr.pushSprite(_lcd, nx, ny);
     return;
   }
   _slideDir = 0;
+  _slideVert = false;
+  if (_ballsHold) {  // bolas paradas e hora igual: a tela ja esta certa
+    _ballsHold = false;
+    return;
+  }
   _spr.pushSprite(_lcd, 0, 0);
 }
 

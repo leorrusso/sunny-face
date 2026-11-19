@@ -24,19 +24,22 @@ static FaceConfig liveCfg;  // sticky: comeca nos defaults, so muda campo a camp
 static uint32_t lastRxId = 0;
 static bool seenRxId = false;
 
-// ---- telas: rosto <-> watchface; toque no relogio abre o tempo (0.7.0) -----
-// userView = o que o Leo escolheu arrastando (salvo na NVS).
-// peekUntil = rosto aparece por cima da watchface (recado novo / reacao remota).
-// Gesto do tempo: toque parado no RELOGIO (a watchface nao reagia e nao mandava
-// /tap). Nao mexe no toque do rosto (reacao), no toque duplo (uso), no toque da
-// notificacao (ack) nem no arrasto horizontal (troca rosto/relogio). Com o tempo
-// na tela, outro toque (depois de 500 ms) ou ~20 s volta ao relogio; arrasto so fecha.
+// ---- telas: rosto <-> relogio (arrasto horizontal); bolas no arrasto vertical --
+// userView = o que o Leo escolheu (salvo na NVS), inclusive as bolas (0.8.0).
+// peekUntil = rosto aparece por cima do relogio ou das bolas (recado / reacao).
+// Gesto do tempo: toque parado no RELOGIO. Nao mexe no toque do rosto (reacao),
+// no toque duplo (uso), no toque da notificacao (ack) nem no arrasto horizontal.
+// Arrasto vertical (rosto ou relogio) abre as bolas; outro arrasto volta.
+// Na tela de bolas o toque nao reage e nao manda /tap. Com o tempo na tela,
+// outro toque (depois de 500 ms) ou ~20 s volta ao relogio; arrasto so fecha.
 static View userView = VIEW_FACE;
 static uint32_t peekUntil = 0;
 static String lastText;            // ultimo texto do servidor ja visto
 static bool seenServerView = false;
 static String lastServerView;      // config.view (opcional) — so aplica quando muda
 static int pendingDir = 0;         // direcao da proxima transicao
+static bool pendingVert = false;   // true = desliza na vertical (entrada das bolas)
+static View returnView = VIEW_WATCH;  // para onde as bolas voltam no arrasto
 
 static constexpr uint32_t PEEK_MAX_MS = 15000;   // recado novo: rosto por ate 15 s
 static constexpr uint32_t PEEK_MIN_MS = 4000;    // ... e pelo menos 4 s (se o texto sumir antes)
@@ -53,19 +56,27 @@ static View loadView() {
   Preferences p;
   View v = VIEW_FACE;
   if (p.begin("sunny-ui", true)) {
-    v = p.getUChar("view", 0) == 1 ? VIEW_WATCH : VIEW_FACE;
+    uint8_t n = p.getUChar("view", 0);
+    if (n == VIEW_WATCH) v = VIEW_WATCH;
+    else if (n == VIEW_BALLS) v = VIEW_BALLS;
     p.end();
   }
   return v;
 }
 
+static const char* viewName(View v) {
+  if (v == VIEW_WATCH) return "watch";
+  if (v == VIEW_BALLS) return "balls";
+  return "face";
+}
+
 static bool peeking(uint32_t now) { return peekUntil && (int32_t)(peekUntil - now) > 0; }
 
 // ---- toque -----------------------------------------------------------------
-// Gesto: rastreia inicio/fim do dedo (dx > 60 px, mais horizontal que vertical,
-// < 900 ms). Reforco: registrador de gesto do CST816S (0x01: 0x03/0x04 = arrastar
-// p/ esquerda/direita). Reacao do toque so dispara quando ja da para saber que
-// NAO e arrasto: na soltura (toque curto e parado) ou segurando parado 220 ms.
+// Gesto: rastreia inicio/fim do dedo (> 60 px no eixo dominante, < 900 ms).
+// Horizontal alterna rosto/relogio; vertical abre ou fecha as bolas.
+// Reforco: registrador do CST816S (0x01 cima, 0x02 baixo, 0x03 esquerda, 0x04 direita).
+// Reacao do toque so dispara quando ja da para saber que NAO e arrasto.
 static constexpr int SWIPE_MIN_DX = 60;
 static constexpr int SWIPE_ARM_DX = 25;    // com o registrador de gesto confirmando
 static constexpr uint32_t SWIPE_MAX_MS = 900;
@@ -150,7 +161,9 @@ static void doTapReaction(uint32_t now) {
   face.render(now);
 }
 
-static void onSwipe(int dx, uint32_t now) {
+// dx/dy: o eixo que nao e o gesto fica 0. Horizontal segue alternando rosto e
+// relogio. Vertical (e qualquer arrasto com as bolas na tela) entra ou sai delas.
+static void onSwipe(int dx, int dy, uint32_t now) {
   if (!touchAllowed()) return;
   if (face.notifyOn()) {  // arrastar tambem fecha a notificacao (sem trocar de tela)
     dismissNotify("swipe", now);
@@ -163,12 +176,30 @@ static void onSwipe(int dx, uint32_t now) {
     return;
   }
   View shown = face.view();
+  bool vertical = dy != 0 && dx == 0;
+  if (shown == VIEW_BALLS || vertical) {
+    if (shown == VIEW_BALLS) {
+      userView = returnView == VIEW_WATCH ? VIEW_WATCH : VIEW_FACE;
+    } else {
+      returnView = shown;
+      userView = VIEW_BALLS;
+    }
+    peekUntil = 0;
+    pendingVert = vertical;
+    if (vertical) pendingDir = dy < 0 ? +1 : -1;  // dedo p/ cima -> tela entra por baixo
+    else pendingDir = dx < 0 ? +1 : -1;
+    face.cancelReaction();
+    saveView(userView);
+    Serial.printf("[ui] arrasto -> %s\n", viewName(userView));
+    return;
+  }
   userView = (shown == VIEW_FACE) ? VIEW_WATCH : VIEW_FACE;
   peekUntil = 0;
+  pendingVert = false;
   pendingDir = dx < 0 ? +1 : -1;  // arrastou p/ esquerda -> tela nova entra pela direita
   face.cancelReaction();
   saveView(userView);
-  Serial.printf("[ui] arrasto dx=%d -> %s\n", dx, userView == VIEW_WATCH ? "watch" : "face");
+  Serial.printf("[ui] arrasto dx=%d -> %s\n", dx, viewName(userView));
 }
 
 static void handleTouch(uint32_t now) {
@@ -221,12 +252,17 @@ static void handleTouch(uint32_t now) {
     uint32_t dur = now - touchStart;
     int dx = touchX - startX, dy = touchY - startY;
     bool horiz = abs(dx) > abs(dy) * 3 / 2;
+    bool vert = abs(dy) > abs(dx) * 3 / 2;
     bool gestLR = (gestSeen == 0x03 || gestSeen == 0x04) && gestChanged;
-    bool swipe = !longFired && dur < SWIPE_MAX_MS &&
-                 ((abs(dx) >= SWIPE_MIN_DX && horiz) || (gestLR && abs(dx) >= SWIPE_ARM_DX && horiz));
-    if (swipe) {
+    bool gestUD = (gestSeen == 0x01 || gestSeen == 0x02) && gestChanged;  // CST816S: cima / baixo
+    bool swipeH = !longFired && dur < SWIPE_MAX_MS &&
+                  ((abs(dx) >= SWIPE_MIN_DX && horiz) || (gestLR && abs(dx) >= SWIPE_ARM_DX && horiz));
+    bool swipeV = !longFired && dur < SWIPE_MAX_MS &&
+                  ((abs(dy) >= SWIPE_MIN_DX && vert) || (gestUD && abs(dy) >= SWIPE_ARM_DX && vert));
+    if (swipeH || swipeV) {
       if (reacted) face.cancelReaction();  // (raro) segurou parado e depois arrastou
-      onSwipe(dx != 0 ? dx : (gestSeen == 0x03 ? -1 : 1), now);
+      if (swipeH) onSwipe(dx != 0 ? dx : (gestSeen == 0x03 ? -1 : 1), 0, now);
+      else onSwipe(0, dy != 0 ? dy : (gestSeen == 0x01 ? -1 : 1), now);
     } else if (!longFired && dur < 800 && maxMove <= STILL_PX * 2) {
       // toque curto: com notificacao na tela = fechar (ack); senao reage e avisa o servidor
       if (face.notifyOn()) {
@@ -241,6 +277,8 @@ static void handleTouch(uint32_t now) {
         lastTapUp = 0;
       } else if (face.view() == VIEW_WATCH && touchAllowed()) {
         openWeather(now);
+      } else if (face.view() == VIEW_BALLS) {
+        lastTapUp = 0;  // toque nas bolas nao reage e nao manda /tap
       } else if (face.view() == VIEW_FACE && touchAllowed()) {
         if (dblCandidate && !reacted) {
           lastTapUp = 0;  // um triplo nao vira dois duplos
@@ -277,8 +315,10 @@ void setup() {
     for (;;) delay(1000);
   }
   userView = loadView();
+  returnView = userView == VIEW_BALLS ? VIEW_WATCH : userView;
 #ifdef SUNNY_QEMU
   userView = VIEW_WATCH;  // teste no QEMU: comeca no relogio
+  returnView = VIEW_WATCH;
 #endif
   face.setView(userView, 0, millis());
   Ota::setDisplayReady();
@@ -330,7 +370,7 @@ void loop() {
           caption = rs.text;
         }
         // recado novo enquanto esta na watchface -> mostra o rosto um pouco
-        if (caption.length() && caption != lastText && userView == VIEW_WATCH) {
+        if (caption.length() && caption != lastText && userView != VIEW_FACE) {
           peekStart = now;
           peekUntil = now + PEEK_MAX_MS;
           pendingDir = -1;
@@ -338,11 +378,13 @@ void loop() {
         lastText = caption;
         if (rs.cfgView) {
           if (seenServerView && rs.view != lastServerView) {
-            View v = rs.view == "watch" ? VIEW_WATCH : VIEW_FACE;
+            View v = rs.view == "watch" ? VIEW_WATCH : rs.view == "balls" ? VIEW_BALLS : VIEW_FACE;
             if (v != userView) {
               userView = v;
+              if (v != VIEW_BALLS) returnView = v;
               peekUntil = 0;
-              pendingDir = v == VIEW_WATCH ? +1 : -1;
+              pendingVert = false;
+              pendingDir = v == VIEW_FACE ? -1 : +1;
               saveView(userView);
             }
           }
@@ -357,7 +399,7 @@ void loop() {
           // Primeiro id visto so e registrado (evita repetir a ultima reacao no boot).
           if (seenRxId && rs.reactionId != lastRxId && rs.reactionOk) {
             face.startReaction(rs.reaction, now);
-            if (userView == VIEW_WATCH) {  // reacao remota aparece no rosto e volta
+            if (userView != VIEW_FACE) {  // reacao remota aparece no rosto e volta
               uint32_t until = now + 2800;
               if (!peeking(now) || (int32_t)(until - peekUntil) > 0) {
                 if (!peeking(now)) peekStart = now;
@@ -471,11 +513,13 @@ void loop() {
     peekUntil = 0;  // recado sumiu: volta ao relogio
   if (peekUntil && !peeking(now)) peekUntil = 0;
   bool forceFace = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
-  View want = (!forceFace && userView == VIEW_WATCH && !peeking(now)) ? VIEW_WATCH : VIEW_FACE;
+  View want = (!forceFace && !peeking(now)) ? userView : VIEW_FACE;
   if (want != face.view()) {
-    int dir = pendingDir ? pendingDir : (want == VIEW_WATCH ? +1 : -1);
-    face.setView(want, forceFace ? 0 : dir, now);
+    int dir = pendingDir ? pendingDir : (want == VIEW_FACE ? -1 : +1);
+    bool vert = pendingVert && !forceFace;
+    face.setView(want, forceFace ? 0 : dir, now, vert);
     pendingDir = 0;
+    pendingVert = false;
   }
   face.setWatchNet(ns == NET_ONLINE ? WN_ONLINE : ns == NET_CONNECTING ? WN_CONNECTING : WN_OFFLINE);
 
