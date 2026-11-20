@@ -60,7 +60,8 @@ void Balls::reset() {
 void Balls::setActive(bool on) {
   if (on == _on) return;
   _on = on;
-  Imu::setRun(on && Imu::ok());
+  // 0.8.2: o main mantem o acelerometro ligado (a luz apagada acorda com ele).
+  // Desligar aqui zeraria a referencia da sacudida no meio de uma leitura.
   if (on) {
     _lastMs = 0;
     _asleep = false;

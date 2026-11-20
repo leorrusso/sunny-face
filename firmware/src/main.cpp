@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include "display.h"
 #include "face.h"
+#include "imu.h"
 #include "net.h"
 #include "mic_placeholder.h"
 #include "ota.h"
@@ -15,8 +16,23 @@ static Face face;
 static constexpr uint32_t FRAME_MS = 33;          // ~30 fps
 static constexpr uint32_t LONG_PRESS_MS = 4000;   // segurar 4 s abre o portal
 
+// 0.8.2 — modo sono. O prazo sem toque (e sem mexer a placa) e este numero.
+static constexpr uint32_t BACKLIGHT_IDLE_MS = 60000;
+static constexpr uint8_t BL_ON = 200;             // brilho acordado (PWM do pino 2)
+static constexpr uint8_t BL_SLEEP = 18;           // brilho dormindo; 0 apaga e pausa o desenho
+static constexpr uint32_t BL_FADE_MS = 720;       // fade suave ao dormir e ao acordar
+static constexpr uint32_t NAP_FRAME_MS = 100;     // carinha dormindo, ~10 fps
+static constexpr uint32_t BL_MOTION_MS = 120;     // periodo da leitura do acelerometro
+static constexpr float BL_STILL_G = 0.06f;        // ~3°; ruido de mesa fica abaixo
+static constexpr float BL_MOTION_G = 0.25f;       // ~14° fora da pose de repouso
+static constexpr float BL_MOTION_BURST_G = 0.50f; // um tranco so ja conta
+static constexpr uint8_t BL_MOTION_HITS = 2;      // leituras seguidas acima de BL_MOTION_G
+static constexpr uint8_t BL_SETTLE_N = 5;         // ~0,6 s numa pose que ja contou como mexer
+static constexpr uint8_t BL_ADOPT_N = 67;         // ~8 s num desvio menor vira repouso, sem acender
+
 static uint32_t touchStart = 0;
 static bool touching = false, longFired = false;
+static bool swallowTouch = false;  // toque que acendeu a tela: vale ate soltar, sem acao
 static int touchX = 0, touchY = 0;
 static uint8_t tapCycle = 0;
 
@@ -163,6 +179,166 @@ static void doTapReaction(uint32_t now) {
   face.render(now);
 }
 
+// ---- modo sono (0.8.2) ------------------------------------------------------
+// Depois de BACKLIGHT_IDLE_MS sem toque e sem mexer a placa, o PWM do pino 2
+// desce ate BL_SLEEP e a tela mostra a carinha dormindo (olhos fechados,
+// respiracao lenta, zZz). BL_SLEEP == 0 apaga de vez e pausa o desenho.
+// Acordar (toque que nao vira gesto, notify novo, ou o acelerometro) volta
+// o brilho a BL_ON e a tela que estava (relogio, rosto, bolas).
+// Poll, OTA e NTP seguem na task de rede nos dois casos.
+//
+// O giroscopio continua desligado. O acelerometro (±4 g, 62 Hz) fica ligado
+// enquanto o chip responder: dezenas de µA e uma leitura a cada 120 ms, pouco
+// perto do LED. Na tela de bolas quem le e o gravity(); aqui so se reaproveita
+// essa amostra. Sem o chip, mexer a placa nao acorda.
+static bool blAsleep = false;
+static bool blForceFrame = false;
+static uint32_t lastActivity = 0;
+static uint32_t blT0 = 0;
+static uint8_t blCur = BL_ON, blFrom = BL_ON, blTo = BL_ON;
+static uint32_t motLast = 0;
+static float motAx = 0, motAy = 0, motAz = 0;
+static float motPx = 0, motPy = 0, motPz = 0;
+static bool motHave = false;
+static uint8_t motHits = 0, motSettle = 0;
+
+static bool ballsSampling() {
+  return !blAsleep && face.view() == VIEW_BALLS && !face.notifyOn() && !face.weatherOn();
+}
+
+static void blSetTarget(uint8_t to, uint32_t now) {
+  if (to == blTo) return;
+  blFrom = blCur;
+  blTo = to;
+  blT0 = now;
+}
+
+static void blFade(uint32_t now) {
+  if (blCur == blTo) return;
+  uint32_t dt = now - blT0;
+  uint8_t next;
+  if (dt >= BL_FADE_MS) {
+    next = blTo;
+  } else {
+    int span = (int)blTo - (int)blFrom;
+    int v = (int)blFrom + span * (int)dt / (int)BL_FADE_MS;
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    next = (uint8_t)v;
+  }
+  if (next == blCur) return;
+  blCur = next;
+  lcd.setBrightness(blCur);
+}
+
+static bool blBlank() { return blAsleep && BL_SLEEP == 0; }
+
+static void blWake(uint32_t now, const char* why) {
+  lastActivity = now;
+  if (!blAsleep && blTo == BL_ON) return;
+  blAsleep = false;
+  blForceFrame = true;  // desenha ja a tela de verdade, sem esperar o quadro
+  blSetTarget(BL_ON, now);
+  Serial.printf("[bl] acordou (%s)\n", why);
+}
+
+static void blSleep(uint32_t now) {
+  if (blAsleep) return;
+  blAsleep = true;
+  blSetTarget(BL_SLEEP, now);
+  Serial.println(BL_SLEEP ? "[bl] dormiu" : "[bl] apagou");
+}
+
+// true = mexeram o bastante para contar como atividade (adiar ou acender).
+// A pose de repouso gruda no ruido. Longe dela, a inclinacao acumula: uma
+// pegada lenta tambem passa de BL_MOTION_G. So uma pose parada de verdade
+// vira o novo repouso (rapido se ja contou como mexer, lento se foi pouco).
+static bool blPollMotion(uint32_t now) {
+  if (!Imu::ok()) return false;
+  if (!Imu::running()) {
+    Imu::setRun(true);
+    return false;
+  }
+  if (motLast && (uint32_t)(now - motLast) < BL_MOTION_MS) return false;
+
+  float ax, ay, az;
+  if (ballsSampling()) {
+    // gravity() da tela de bolas ja leu neste quadro (ou no anterior).
+    if (!Imu::lastAccel(ax, ay, az)) return false;
+  } else if (!Imu::accel(ax, ay, az)) {
+    return false;
+  }
+  motLast = now;
+
+  float mag2 = ax * ax + ay * ay + az * az;
+  if (mag2 < 0.25f) return false;  // sensor acabou de ligar, ainda sem gravidade
+
+  if (!motHave) {
+    motAx = motPx = ax;
+    motAy = motPy = ay;
+    motAz = motPz = az;
+    motHave = true;
+    motHits = 0;
+    motSettle = 0;
+    return false;
+  }
+
+  float dx = ax - motAx, dy = ay - motAy, dz = az - motAz;
+  float d2 = dx * dx + dy * dy + dz * dz;
+  float vx = ax - motPx, vy = ay - motPy, vz = az - motPz;
+  float v2 = vx * vx + vy * vy + vz * vz;
+  motPx = ax;
+  motPy = ay;
+  motPz = az;
+
+  if (d2 < BL_STILL_G * BL_STILL_G) {
+    motAx = ax;
+    motAy = ay;
+    motAz = az;
+    motHits = 0;
+    motSettle = 0;
+    return false;
+  }
+
+  bool moved = false;
+  if (d2 >= BL_MOTION_BURST_G * BL_MOTION_BURST_G) {
+    moved = true;
+  } else if (d2 >= BL_MOTION_G * BL_MOTION_G) {
+    if (motHits < 255) motHits++;
+    if (motHits >= BL_MOTION_HITS) moved = true;
+  } else {
+    motHits = 0;
+  }
+
+  // O contador longo (desvio pequeno) nao pode zerar a pose no mesmo
+  // instante em que a inclinacao acaba de passar do limiar.
+  if (d2 >= BL_MOTION_G * BL_MOTION_G && motSettle > BL_SETTLE_N) motSettle = 0;
+
+  if (v2 < BL_STILL_G * BL_STILL_G) {
+    // Pose que ja e "mexer": adota rapido, senao a luz nao dorme na mao.
+    // Desvio menor: so adota depois de um tempo longo, para uma pegada lenta
+    // ainda passar de BL_MOTION_G e contar.
+    uint8_t need = (d2 >= BL_MOTION_G * BL_MOTION_G) ? BL_SETTLE_N : BL_ADOPT_N;
+    if (++motSettle >= need) {
+      motAx = ax;
+      motAy = ay;
+      motAz = az;
+      motHits = 0;
+      motSettle = 0;
+    }
+  } else {
+    motSettle = 0;
+  }
+  return moved;
+}
+
+static void blBegin(uint32_t now) {
+  lastActivity = now;
+  blCur = blFrom = blTo = BL_ON;
+  blAsleep = false;
+  lcd.setBrightness(BL_ON);
+}
+
 // dx/dy: o eixo que nao e o gesto fica 0. Horizontal segue alternando rosto e
 // relogio. Vertical (e qualquer arrasto com as bolas na tela) entra ou sai delas.
 static void onSwipe(int dx, int dy, uint32_t now) {
@@ -207,6 +383,30 @@ static void onSwipe(int dx, int dy, uint32_t now) {
 static void handleTouch(uint32_t now) {
   lgfx::touch_point_t tp;
   bool down = lcd.getTouch(&tp) > 0;
+  // Modo sono (ou apagando, se BL_SLEEP for 0): este contato so acorda.
+  // Nao reage, nao manda /tap, nao abre o tempo, nao confirma notify e nao
+  // conta como arrasto.
+  if (blAsleep) {
+    if (down) {
+      swallowTouch = true;
+      touching = false;
+      dblCandidate = false;
+      lastTapUp = 0;
+      blWake(now, "toque");
+    }
+    return;
+  }
+  if (swallowTouch) {
+    if (down) {
+      lastActivity = now;  // dedo ainda em cima: nao apaga no meio do toque
+      return;
+    }
+    swallowTouch = false;
+    touching = false;
+    dblCandidate = false;
+    return;
+  }
+  if (down) lastActivity = now;
   if (down) {
     if (!touching) {
       touching = true;
@@ -321,7 +521,7 @@ void setup() {
   randomSeed(esp_random());
   lcd.init();
   lcd.setRotation(0);
-  lcd.setBrightness(200);
+  blBegin(millis());
   lcd.fillScreen(0xFAF7F2u);
   if (!face.begin(&lcd)) {
     lcd.setTextColor(TFT_RED);
@@ -338,6 +538,7 @@ void setup() {
   Ota::setDisplayReady();
   Mic::begin();  // placeholder, nao faz nada ainda
   Net::begin();
+  lastActivity = millis();  // o autoConnect pode ter bloqueado; o minuto comeca agora
 }
 
 void loop() {
@@ -345,11 +546,20 @@ void loop() {
   uint32_t now = millis();
   Net::loop();
   handleTouch(now);
+  if (blPollMotion(now)) {
+    if (blAsleep) blWake(now, "movimento");
+    else lastActivity = now;  // inclinando ou pegando: nao apaga no meio
+  }
+  blFade(now);
 
-  if (now - lastFrame < FRAME_MS) {
-    delay(1);
+  uint32_t gap = (blAsleep && BL_SLEEP > 0) ? NAP_FRAME_MS : FRAME_MS;
+  if (!blForceFrame && (uint32_t)(now - lastFrame) < gap) {
+    // Apagada de vez (BL_SLEEP == 0): alivia a CPU. No fade e no sono o passo
+    // fica curto para o PWM ser suave e o toque/IMU nao esperarem o quadro.
+    delay(blBlank() && blCur == 0 ? 8 : (blAsleep ? 4 : 1));
     return;
   }
+  blForceFrame = false;
   lastFrame = now;
 
   // 1) decide expressao + legenda
@@ -491,6 +701,7 @@ void loop() {
       }
       face.showNotify(notifySourceFromName(rs.notifySource.c_str()), notifyPrioFromName(rs.notifyPriority.c_str()),
                       rs.notifyTitle, rs.notifyText, rs.notifyTtl * 1000UL, rs.notifyPending, now);
+      blWake(now, "notify");  // acende, ou reinicia os 15 s para dar tempo de ler
       Serial.printf("[notify] #%lu %s: %s\n", (unsigned long)rs.notifyId, rs.notifySource.c_str(),
                     rs.notifyTitle.c_str());
     }
@@ -537,7 +748,22 @@ void loop() {
   }
   face.setWatchNet(ns == NET_ONLINE ? WN_ONLINE : ns == NET_CONNECTING ? WN_CONNECTING : WN_OFFLINE);
 
-  // 3) anima e desenha (sprite inteiro -> sem flicker)
+  // Portal, "falta a URL" e OTA ficam no brilho normal: sao a tela de trabalho.
+  if (forceFace && blAsleep) blWake(now, "status");
+  else if (!blAsleep && !forceFace && !touching && !swallowTouch &&
+           (uint32_t)(now - lastActivity) >= BACKLIGHT_IDLE_MS)
+    blSleep(now);
+
+  // 3) anima e desenha (sprite inteiro -> sem flicker).
+  // BL_SLEEP == 0: nao desenha; o painel guarda o ultimo quadro. Poll, OTA e
+  // NTP ja rodaram. Com brilho de sono, a carinha dormindo vai a ~10 fps e a
+  // tela de verdade (relogio, rosto, bolas) volta no acordar, ja atualizada.
+  if (blBlank()) return;
+  if (blAsleep) {
+    face.renderNap(now);
+    return;
+  }
+  blForceFrame = false;
   face.update(now);
   face.render(now);
 }

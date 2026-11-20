@@ -35,7 +35,17 @@ Toque no relógio ──GET /weather──► servidor (Open-Meteo, cache ~10 mi
 
 **Gesto das bolas (0.8.0):** com o **rosto** ou o **relógio** na tela, um arrasto **vertical** (para cima ou para baixo) abre a quarta tela. O critério é o mesmo do arrasto horizontal: mais de 60 px, mais vertical do que horizontal, em menos de 0,9 s. O arrasto horizontal **continua só alternando** rosto e relógio, nos dois sentidos. Na tela de bolas, outro arrasto — horizontal ou vertical — volta para a tela de onde você veio (depois de reiniciar em cima das bolas, volta para o relógio). Esse arrasto não conta como toque: não reage e não manda `POST /tap`.
 
-Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Desde a **0.8.1** inclinar a placa — sem sacudir — faz as bolas deslizarem para o lado que ficou mais baixo; a gravidade da 0.8.0 estava girada 90° (em pé, as bolas iam para a direita). Sacudir ainda espalha. O acelerômetro só liga com essa tela visível e é lido o tempo todo nela; quando as bolas já assentaram a física para, e qualquer mudança de inclinação (~1°) acorda no mesmo quadro. Toque nessa tela não faz nada. Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
+Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Desde a **0.8.1** inclinar a placa — sem sacudir — faz as bolas deslizarem para o lado que ficou mais baixo; a gravidade da 0.8.0 estava girada 90° (em pé, as bolas iam para a direita). Sacudir ainda espalha. Com a luz acesa, o acelerômetro é lido o tempo todo nesta tela; quando as bolas já assentaram a física para, e qualquer mudança de inclinação (~1°) acorda no mesmo quadro. Toque nessa tela não faz nada. Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
+
+**Modo sono (0.8.2):** depois de **1 minuto** sem toque e sem um movimento relevante da placa, o brilho desce com um fade suave (~0,7 s) para um nível bem baixo (`BL_SLEEP`, hoje 18 de 255; `BACKLIGHT_IDLE_MS` e `BL_SLEEP` ficam no topo de `firmware/src/main.cpp`) e aparece a carinha dormindo: olhos fechados, respiração lenta e um `zZz` discreto, num fundo quase preto para não iluminar o quarto. O relógio via NTP, o `GET /state` a cada 3 s e o OTA continuam. A carinha dormindo é redesenhada a cerca de 10 fps. Se `BL_SLEEP` for `0`, a luz apaga de vez e o desenho para, como opção.
+
+Acorda, voltando ao brilho 200 e à tela que estava (rosto, relógio ou bolas), com:
+
+- **Toque.** O contato que acorda não reage, não manda `POST /tap`, não abre a previsão, não confirma notificação e não conta como arrasto. Solte e toque de novo para a ação. Segurar 4 s continua abrindo o portal — no toque seguinte, não nesse.
+- **Notificação nova** (`notify` no `/state`). Também reinicia o minuto se a placa já estava acordada, para dar tempo de ler.
+- **Pegar ou mexer a placa.** O giroscópio segue desligado. O acelerômetro fica ligado o tempo todo (dezenas de µA, uma leitura a cada 120 ms — pouco perto do LED). A pose parada é a referência: cerca de 14° fora dela, em duas leituras, ou um tranco de 0,5 g, contam. O ruído com a placa quieta na mesa fica em torno de 3° e não acorda. Uma pegada lenta também conta, porque a inclinação vai somando até passar dos 14°. Uma pose que já passou disso e fica parada cerca de 0,6 s vira a nova referência (senão a placa não dormiria na mão). Um desvio menor, parado uns 8 s, também vira referência, para um empurrãozinho de cada vez não acabar acordando sozinho. Um deslize em velocidade constante, sem inclinar e sem tranco, pode não contar: acelerômetro não mede velocidade. Sem o QMI8658, toque e notificação continuam acordando. Sacudir dormindo só acorda; as bolas espalham com a placa acordada.
+
+A expressão `sleeping` que o servidor manda (olhos baixos e `zZ` na cor de destaque, no tema normal) não é essa carinha: o modo sono não troca a expressão salva. Portal, "Falta a URL" e OTA ficam no brilho normal.
 
 Wi-Fi, URL do servidor e token **não ficam no código**. A placa abre um portal cativo (`Sunny-XXXX`, `http://192.168.4.1`) na primeira vez. Veja o modelo em [`firmware/include/config.example.h`](firmware/include/config.example.h) — o `config.h` real está no `.gitignore`.
 
@@ -110,14 +120,14 @@ pio run
 # binário da app: .pio/build/sunny-face/firmware.bin
 ```
 
-A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.1`), com fallback em `firmware/VERSION`.
+A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.2`), com fallback em `firmware/VERSION`.
 
 ### OTA (recomendado, se a placa já tem Wi-Fi)
 
 Com o helper, depois de compilar:
 
 ```bash
-sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.1
+sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.2
 sunny-face --ota
 ```
 
@@ -178,6 +188,7 @@ Os secrets **não são criados por este repositório**. Cadastre você mesmo em 
 - **0.7.0** — terceira tela: previsão do tempo. Toque no relógio pede `GET /weather` (Open-Meteo em Cotia, cache de 10 min). O servidor precisa ser redeployado para o endpoint existir; até lá a placa mostra "sem previsão agora".
 - **0.8.0** — quarta tela: bolas que rolam com a inclinação (QMI8658). Arrasto vertical a partir do rosto ou do relógio; outro arrasto volta. O arrasto horizontal entre rosto e relógio não muda.
 - **0.8.1** — eixos do QMI8658 alinhados à tela (a 0.8.0 mandava a gravidade 90° para o lado) e a inclinação acorda as bolas na hora. No relógio, a previsão abre com toque duplo; um toque só não abre mais.
+- **0.8.2** — modo sono depois de 1 min sem toque e sem movimento relevante: brilho bem baixo (fade suave) e carinha dormindo (olhos fechados, respiração lenta, `zZz`). Acorda com toque (esse toque não dispara ação), notificação nova ou ao mexer a placa, de volta ao brilho 200 e à tela de antes. NTP, poll e OTA seguem. `BL_SLEEP = 0` apaga de vez.
 - Reconexão do Gmail no n8n **com permissão de leitura**, feita pelo Leo.
 
 ## Pendências

@@ -7,7 +7,7 @@
 class Balls {
  public:
   void begin();
-  void setActive(bool on);  // fora da tela: para a fisica e desliga o acelerometro
+  void setActive(bool on);  // fora da tela: para a fisica. O acelerometro fica com o main.
   // force redesenha mesmo com as bolas paradas (transicao deslizando).
   // Devolve false se o sprite nao mudou — da para pular o push.
   bool draw(LGFX_Sprite& spr, uint32_t bg, uint32_t ink, uint32_t accent, uint32_t muted, bool force);

@@ -44,6 +44,8 @@ static bool sFilt = false;
 static bool sHavePrev = false;
 static bool sLogged = false;
 static float sPx = 0, sPy = 0, sPz = 0;
+static float sAx = 0, sAy = 0, sAz = 0;
+static bool sHaveRaw = false;
 static float sGx = 0, sGy = 0;
 static uint32_t sReadyAt = 0;
 static uint32_t sLastShake = 0;
@@ -95,22 +97,18 @@ bool Imu::begin() {
 
 bool Imu::ok() { return sOk; }
 
-void Imu::setRun(bool on) {
-  if (!sOk || on == sRun) return;
-  sRun = on;
-  sFilt = false;
-  sHavePrev = false;
-  writeReg(REG_CTRL7, on ? CTRL7_ACC : CTRL7_OFF);
-  // Tempo de ligar do acelerometro: ~3 ms + 3/ODR.
-  sReadyAt = on ? millis() + 50 : 0;
-  if (!on) sFails = 0;
-}
+bool Imu::running() { return sOk && sRun; }
 
-bool Imu::gravity(float& gx, float& gy, bool& shaken) {
-  shaken = false;
-  if (!sOk || !sRun) return false;
+enum class AccelRead : uint8_t { NotReady, Fail, Ok };
+
+// Uma leitura do acelerometro. NotReady = desligado ou ainda no tempo de
+// ligar (sem tocar no I2C). Fail = erro de barramento, com o mesmo limite
+// de 8 falhas de antes. No oitavo erro o sensor e pausado e o retorno e
+// NotReady, para nao devolver amostra cacheada de um chip dado como morto.
+static AccelRead readSample(float& ax, float& ay, float& az) {
+  if (!sOk || !sRun) return AccelRead::NotReady;
   uint32_t now = millis();
-  if ((int32_t)(sReadyAt - now) > 0) return false;
+  if ((int32_t)(sReadyAt - now) > 0) return AccelRead::NotReady;
 
   uint8_t buf[6];
   if (!readRegs(REG_AX, buf, 6)) {
@@ -118,21 +116,66 @@ bool Imu::gravity(float& gx, float& gy, bool& shaken) {
       Serial.println("[imu] leitura falhou, pausando");
       sOk = false;
       sRun = false;
-      return false;
+      return AccelRead::NotReady;
     }
+    return AccelRead::Fail;
+  }
+  sFails = 0;
+  ax = le16(buf + 0) / LSB_PER_G;
+  ay = le16(buf + 2) / LSB_PER_G;
+  az = le16(buf + 4) / LSB_PER_G;
+  sAx = ax;
+  sAy = ay;
+  sAz = az;
+  sHaveRaw = true;
+  if (!sLogged && fabsf(az) > 0.45f) {
+    sLogged = true;
+    Serial.printf("[imu] amostra ax=%.2f ay=%.2f az=%.2f g\n", ax, ay, az);
+  }
+  return AccelRead::Ok;
+}
+
+void Imu::setRun(bool on) {
+  if (!sOk || on == sRun) return;
+  sRun = on;
+  sFilt = false;
+  sHavePrev = false;
+  sHaveRaw = false;
+  writeReg(REG_CTRL7, on ? CTRL7_ACC : CTRL7_OFF);
+  // Tempo de ligar do acelerometro: ~3 ms + 3/ODR.
+  sReadyAt = on ? millis() + 50 : 0;
+  if (!on) sFails = 0;
+}
+
+bool Imu::accel(float& ax, float& ay, float& az) {
+  if (readSample(ax, ay, az) != AccelRead::Ok) return false;
+  sPx = ax;
+  sPy = ay;
+  sPz = az;
+  sHavePrev = true;
+  return true;
+}
+
+bool Imu::lastAccel(float& ax, float& ay, float& az) {
+  if (!sOk || !sRun || !sHaveRaw) return false;
+  ax = sAx;
+  ay = sAy;
+  az = sAz;
+  return true;
+}
+
+bool Imu::gravity(float& gx, float& gy, bool& shaken) {
+  shaken = false;
+  float ax, ay, az;
+  AccelRead st = readSample(ax, ay, az);
+  if (st == AccelRead::NotReady) return false;
+  if (st == AccelRead::Fail) {
     if (!sFilt) return false;
     gx = sGx;
     gy = sGy;
     return true;
   }
-  sFails = 0;
-  float ax = le16(buf + 0) / LSB_PER_G;
-  float ay = le16(buf + 2) / LSB_PER_G;
-  float az = le16(buf + 4) / LSB_PER_G;
-  if (!sLogged && fabsf(az) > 0.45f) {
-    sLogged = true;
-    Serial.printf("[imu] amostra ax=%.2f ay=%.2f az=%.2f g\n", ax, ay, az);
-  }
+  uint32_t now = millis();
 
   float jx = ax - sPx, jy = ay - sPy, jz = az - sPz;
   if (sHavePrev) {

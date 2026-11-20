@@ -103,6 +103,9 @@ class Face {
   bool reacting(uint32_t nowMs) const { return _rxUntil != 0 && nowMs < _rxUntil; }
   void update(uint32_t nowMs);           // avanca animacao
   void render(uint32_t nowMs);           // desenha no sprite e envia para a tela
+  // Modo sono (0.8.2): olhos fechados, respiracao lenta, zZz. Nao mexe na
+  // expressao, na tela salva nem na reacao — acordar volta ao render() normal.
+  void renderNap(uint32_t nowMs);
 
   // dir: +1 = tela nova entra pela direita (ou por baixo, se vertical),
   // -1 = entra pela esquerda (ou por cima), 0 = troca sem animacao.
