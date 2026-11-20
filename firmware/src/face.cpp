@@ -520,6 +520,45 @@ bool Face::drawBalls(uint32_t now, bool force) {
   return _balls.draw(_spr, _bg, _ink, _accent, _muted, force);
 }
 
+void Face::renderNap(uint32_t now) {
+  // Fundo quase preto de proposito: com o PWM la embaixo, pixel claro e que
+  // ilumina o quarto. O cinza dos olhos ainda se le no escuro.
+  const uint32_t bg = 0x0C0A12;
+  const uint32_t ink = 0xC2BCCE;
+  const uint32_t zdim = 0x8A8498;
+  _spr.fillScreen(bg);
+
+  // ~4 s por respiracao, poucos pixels. Nao usa _cur: a expressao de verdade fica guardada.
+  float breath = sinf(now * 0.00157f);
+  int y = 108 + (int)lroundf(breath * 3.5f);
+  auto lid = [&](int cx) {
+    for (int i = -18; i <= 18; i += 2) {
+      float u = i / 18.f;
+      int yy = y + (int)lroundf(u * u * 6.f);  // centro mais alto, pontas caem: palpebra fechada
+      _spr.fillSmoothCircle(cx + i, yy, 3, ink);
+    }
+  };
+  lid(CX - 42);
+  lid(CX + 42);
+
+  // zZz subindo devagar, um de cada vez, sem a cor de destaque.
+  float phase = fmodf(now * 0.00018f, 1.f);  // ~5,5 s
+  const char* letters[3] = {"z", "Z", "z"};
+  const int sizes[3] = {0, 1, 0};  // 0 = 9pt, 1 = 12pt
+  for (int i = 0; i < 3; i++) {
+    float t = phase - i * 0.22f;
+    if (t < 0.f) t += 1.f;
+    if (t > 0.82f) continue;
+    float a = sinf(t / 0.82f * 3.1415926f);
+    uint32_t col = lerpColor(bg, i == 1 ? ink : zdim, 0.25f + 0.75f * a);
+    _spr.setTextDatum(middle_center);
+    _spr.setTextColor(col);
+    _spr.setFont(sizes[i] ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold9pt7b);
+    _spr.drawString(letters[i], 156 + i * 16, (int)lroundf(78.f - t * 34.f));
+  }
+  _spr.pushSprite(_lcd, 0, 0);
+}
+
 void Face::render(uint32_t now) {
   bool showBalls = _view == VIEW_BALLS && !_nOn && !_wOn;
   _balls.setActive(showBalls);
