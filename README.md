@@ -35,7 +35,15 @@ Toque no relógio ──GET /weather──► servidor (Open-Meteo, cache ~10 mi
 
 **Gesto das bolas (0.8.0):** com o **rosto** ou o **relógio** na tela, um arrasto **vertical** (para cima ou para baixo) abre a quarta tela. O critério é o mesmo do arrasto horizontal: mais de 60 px, mais vertical do que horizontal, em menos de 0,9 s. O arrasto horizontal **continua só alternando** rosto e relógio, nos dois sentidos. Na tela de bolas, outro arrasto — horizontal ou vertical — volta para a tela de onde você veio (depois de reiniciar em cima das bolas, volta para o relógio). Esse arrasto não conta como toque: não reage e não manda `POST /tap`.
 
-Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Desde a **0.8.1** inclinar a placa — sem sacudir — faz as bolas deslizarem para o lado que ficou mais baixo; a gravidade da 0.8.0 estava girada 90° (em pé, as bolas iam para a direita). Sacudir ainda espalha. O acelerômetro só liga com essa tela visível e é lido o tempo todo nela; quando as bolas já assentaram a física para, e qualquer mudança de inclinação (~1°) acorda no mesmo quadro. Toque nessa tela não faz nada. Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
+Na tela, umas bolas coloridas rolam dentro do círculo conforme a inclinação da placa (acelerômetro QMI8658, que até a 0.7.0 não era ligado). A hora `HH:MM` fica no meio, no mesmo estilo do relógio (dois-pontos na cor de destaque). Desde a **0.8.1** inclinar a placa — sem sacudir — faz as bolas deslizarem para o lado que ficou mais baixo; a gravidade da 0.8.0 estava girada 90° (em pé, as bolas iam para a direita). Sacudir ainda espalha. Com a luz acesa, o acelerômetro é lido o tempo todo nesta tela; quando as bolas já assentaram a física para, e qualquer mudança de inclinação (~1°) acorda no mesmo quadro. Toque nessa tela não faz nada. Segurar 4 s ainda abre o portal. A última tela, inclusive as bolas, fica salva e volta depois de reiniciar. Recado novo ou reação remota ainda trazem o rosto por cima e depois devolvem as bolas.
+
+**Backlight (0.8.2):** a luz apaga sozinha depois de **15 s** sem toque e sem um movimento relevante da placa. O prazo é `BACKLIGHT_IDLE_MS` em `firmware/src/main.cpp`. Apagar e acender usam o PWM que já existia no pino 2 (`setBrightness`, nível 200), com um fade de cerca de 240 ms. Com a luz apagada a animação deixa de ser desenhada (a imagem congela); o relógio via NTP, o `GET /state` a cada 3 s e o OTA continuam. Ao acender, o quadro já sai com a hora atual.
+
+Acende de novo, ou reinicia os 15 s se a luz já estava acesa, com:
+
+- **Toque.** O contato que acende não reage, não manda `POST /tap`, não abre a previsão, não confirma notificação e não conta como arrasto. Solte e toque de novo para a ação. Segurar 4 s continua abrindo o portal — no toque seguinte, não nesse.
+- **Notificação nova** (`notify` no `/state`). Também reinicia os 15 s com a luz já acesa, para dar tempo de ler.
+- **Pegar ou mexer a placa.** O giroscópio segue desligado. O acelerômetro fica ligado o tempo todo (dezenas de µA, uma leitura a cada 120 ms — pouco perto do LED, por isso não é desligado com a tela apagada). A pose parada é a referência: cerca de 14° fora dela, em duas leituras, ou um tranco de 0,5 g, contam. O ruído com a placa quieta na mesa fica em torno de 3° e não acende. Uma pegada lenta também conta, porque a inclinação vai somando até passar dos 14°. Uma pose que já passou disso e fica parada cerca de 0,6 s vira a nova referência (senão a luz não dormiria na mão). Um desvio menor, parado uns 8 s, também vira referência, para um empurrãozinho de cada vez não acabar acendendo sozinho. Um deslize em velocidade constante, sem inclinar e sem tranco, pode não contar: acelerômetro não mede velocidade. Sem o QMI8658, toque e notificação continuam acendendo. Sacudir com a luz apagada só acende; as bolas espalham quando a luz está acesa.
 
 Wi-Fi, URL do servidor e token **não ficam no código**. A placa abre um portal cativo (`Sunny-XXXX`, `http://192.168.4.1`) na primeira vez. Veja o modelo em [`firmware/include/config.example.h`](firmware/include/config.example.h) — o `config.h` real está no `.gitignore`.
 
@@ -110,14 +118,14 @@ pio run
 # binário da app: .pio/build/sunny-face/firmware.bin
 ```
 
-A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.1`), com fallback em `firmware/VERSION`.
+A versão é `-DSUNNY_FW_VERSION` em `firmware/platformio.ini` (hoje `0.8.2`), com fallback em `firmware/VERSION`.
 
 ### OTA (recomendado, se a placa já tem Wi-Fi)
 
 Com o helper, depois de compilar:
 
 ```bash
-sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.1
+sunny-face --publish firmware/.pio/build/sunny-face/firmware.bin 0.8.2
 sunny-face --ota
 ```
 
@@ -178,6 +186,7 @@ Os secrets **não são criados por este repositório**. Cadastre você mesmo em 
 - **0.7.0** — terceira tela: previsão do tempo. Toque no relógio pede `GET /weather` (Open-Meteo em Cotia, cache de 10 min). O servidor precisa ser redeployado para o endpoint existir; até lá a placa mostra "sem previsão agora".
 - **0.8.0** — quarta tela: bolas que rolam com a inclinação (QMI8658). Arrasto vertical a partir do rosto ou do relógio; outro arrasto volta. O arrasto horizontal entre rosto e relógio não muda.
 - **0.8.1** — eixos do QMI8658 alinhados à tela (a 0.8.0 mandava a gravidade 90° para o lado) e a inclinação acorda as bolas na hora. No relógio, a previsão abre com toque duplo; um toque só não abre mais.
+- **0.8.2** — o backlight apaga depois de 15 s sem toque e sem movimento relevante, com fade curto. Acende com toque (esse toque não dispara ação), com notificação nova e ao mexer a placa. Com a luz apagada o desenho para; OTA, poll e relógio seguem.
 - Reconexão do Gmail no n8n **com permissão de leitura**, feita pelo Leo.
 
 ## Pendências

@@ -70,6 +70,7 @@ Para mudar depois: **segure o dedo na tela por 4 segundos** e o portal Sunny-XXX
   - **Recado novo** (`text` diferente do último) enquanto está no relógio ou nas bolas: o rosto aparece sozinho para mostrar a legenda inteira, por até 15 s (mínimo 4 s; volta antes se o texto sumir/expirar) e depois desliza de volta. Se o texto continuar valendo, o relógio mostra uma linha dele embaixo da data.
   - **Reação remota** (`config.reaction`) no relógio ou nas bolas: o rosto aparece, faz a reação e volta (~2,8 s).
   - **Toque duplo no relógio** (desde a 0.8.1; na 0.7.0 e 0.8.0 era um toque só) abre a previsão do tempo. Um toque sozinho no relógio não abre nada e não manda `/tap`. O segundo toque começa até 400 ms depois de soltar o primeiro, a até 60 px. Não interfere no toque do rosto, no toque duplo do uso, no ack da notificação nem no arrasto. Segurar 4 s parado continua abrindo o portal.
+  - **Luz da tela** (desde a 0.8.2): apaga sozinha depois de 15 s sem toque e sem mexer a placa. Detalhes na seção 12.
   - Portal, "Falta a URL" e atualização OTA sempre aparecem no rosto.
   - Prévias: `preview/watch_light.png`, `preview/watch_dark.png`, `preview/watch_recado.png`, `preview/watch_offline.png` (folha: `preview/watch.png`).
 - Prévia das reações: `preview/reacoes.png`. Tema escuro: `preview/todas_dark.png` e `preview/reacoes_dark.png`.
@@ -283,10 +284,26 @@ Para voltar: outro toque (o segundo de um toque duplo, dentro de 500 ms, é igno
 
 ## 11. Bolas por inclinação — desde a 0.8.0
 
-Quarta tela. O QMI8658 (acelerômetro no mesmo I2C do toque, GPIO6/GPIO7) não era inicializado até esta versão; agora liga só enquanto as bolas estão na frente.
+Quarta tela. O QMI8658 (acelerômetro no mesmo I2C do toque, GPIO6/GPIO7) não era inicializado até a 0.8.0. O giroscópio continua desligado. Desde a 0.8.2 o acelerômetro também fica ligado com a luz apagada, para a tela acordar quando a placa é mexida (seção 12). Com a luz acesa, a gravidade das bolas só entra em cena enquanto esta tela está na frente.
 
 **Como chegar.** No rosto ou no relógio, arraste o dedo para cima ou para baixo. A tela desliza na vertical (~0,3 s). Arrastar para o lado continua só trocando rosto e relógio. Com a previsão ou uma notificação aberta, o arrasto apenas fecha essa camada, como antes.
 
 **Como voltar.** Qualquer arrasto na tela de bolas volta para a tela de onde você veio. Se a placa reiniciou já nas bolas, o arrasto volta para o relógio. A escolha fica na memória da placa.
 
-**Na tela.** Sete bolas coloridas rolam dentro do círculo, batem na borda e umas nas outras, e contornam a hora no centro (`HH:MM`, dois-pontos na cor de destaque — sem hora do NTP ainda, `--:--`). Seguem o tema claro/escuro e a cor de destaque. Desde a **0.8.1** a gravidade aponta para o lado que ficou mais baixo: na 0.8.0 o eixo vertical do sensor era lido como horizontal (em pé, as bolas iam para a direita). Inclinar basta — não precisa sacudir. Sacudir ainda joga as bolas para fora. O sensor é lido o tempo todo com a tela na frente; quando elas param e a inclinação não muda (~1°), a física para e a imagem só é redesenhada quando o minuto (ou o piscar dos dois-pontos) muda. Uma inclinação nova acorda no mesmo quadro. Toque parado não faz nada. Segurar 4 s abre o portal. Portal, "Falta a URL" e OTA continuam aparecendo no rosto; recado novo e reação remota também trazem o rosto e depois devolvem as bolas.
+**Na tela.** Sete bolas coloridas rolam dentro do círculo, batem na borda e umas nas outras, e contornam a hora no centro (`HH:MM`, dois-pontos na cor de destaque — sem hora do NTP ainda, `--:--`). Seguem o tema claro/escuro e a cor de destaque. Desde a **0.8.1** a gravidade aponta para o lado que ficou mais baixo: na 0.8.0 o eixo vertical do sensor era lido como horizontal (em pé, as bolas iam para a direita). Inclinar basta — não precisa sacudir. Sacudir ainda joga as bolas para fora. Com a luz acesa, o sensor é lido o tempo todo com esta tela na frente; quando elas param e a inclinação não muda (~1°), a física para e a imagem só é redesenhada quando o minuto (ou o piscar dos dois-pontos) muda. Uma inclinação nova acorda no mesmo quadro. Toque parado não faz nada. Segurar 4 s abre o portal. Portal, "Falta a URL" e OTA continuam aparecendo no rosto; recado novo e reação remota também trazem o rosto e depois devolvem as bolas.
+
+## 12. Luz da tela — desde a 0.8.2
+
+O backlight não fica mais aceso o tempo todo. Sem toque e sem um movimento relevante, ele apaga depois de **15 segundos**. Para mudar o prazo, altere `BACKLIGHT_IDLE_MS` no topo de `firmware/src/main.cpp`.
+
+A luz usa o PWM que a placa já tinha (pino 2, o mesmo `setBrightness` de antes, nível 200). Apagar e acender levam cerca de 240 ms, num fade curto. Com a luz apagada a animação para de ser desenhada — o painel guarda o último quadro e o LED é que some. Continuam funcionando o relógio (o NTP não para; ao acender, a hora já está certa), a consulta ao servidor a cada 3 s e o OTA.
+
+**O que acende de novo** (e, se a luz já estava acesa, o que reinicia os 15 s):
+
+- **Toque.** O dedo que acende não faz mais nada: não reage, não manda `/tap`, não abre a previsão, não confirma notificação e não vale como arrasto. Solte e toque outra vez para a ação. O segurar de 4 s que abre o portal é nesse toque seguinte.
+- **Notificação nova** chegando no `GET /state` (`notify`). Reinicia os 15 s mesmo com a luz já acesa, para dar tempo de ler o aviso.
+- **Pegar ou mexer a placa.** O acelerômetro QMI8658 fica ligado (o giroscópio continua desligado). Uma leitura a cada 120 ms. A pose em que a placa está parada é a referência. Conta como movimento cerca de 14° fora dessa pose, em duas leituras seguidas, ou um tranco de 0,5 g numa leitura só. Com a placa quieta na mesa a variação fica em torno de 3° e a luz não acende sozinha. Uma pegada lenta também conta: os graus vão somando até passar dos 14°. Se a pose nova já passou disso e você fica parado cerca de 0,6 s, ela vira a referência — senão a luz nunca dormiria na mão. Um desvio menor, deixado parado uns 8 s, também vira referência, para empurrõezinhos não acabarem acendendo a tela sozinhos. Um deslize bem devagar, sem inclinar e sem tranco, pode não contar: o acelerômetro não vê velocidade constante.
+
+O sensor ligado o tempo todo gasta dezenas de µA. O LED do backlight gasta dezenas de mA. Por isso a 0.8.2 não desliga o acelerômetro quando a tela apaga: o que se economizaria é pouco, e a placa deixaria de perceber que foi pega. Na tela de bolas a leitura da gravidade continua sendo a de sempre (a cada quadro, com a luz acesa); o backlight só reaproveita essa amostra, para não atrapalhar o "sacudir espalha". Sacudir com a luz apagada acende a tela e não espalha as bolas — a física está pausada. Sem o chip na placa, toque e notificação continuam acendendo; mexer não faz nada.
+
+Toque, arrasto, toque duplo, previsão, bolas, notificações, portal e OTA se comportam como na 0.8.1 enquanto a luz está acesa.
