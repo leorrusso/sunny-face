@@ -1,8 +1,18 @@
 # Sunny – rosto (ESP32-S3)
 
+## English
+
+Sunny's face is firmware for a [Waveshare ESP32-S3-Touch-LCD-1.28](https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.28) board, plus a small Python state/notification server and an n8n example workflow. The round 1.28" display shows expressions, a watch face, tilt-controlled balls, a weekly Grok Bot usage ring, and notifications (email, Teams, or Grok Bot). The board polls the server, receives firmware over OTA, and acknowledges alerts with a tap.
+
+Wi-Fi, the server URL, and access tokens stay in the board's NVS (captive portal), not in this repository. For local experiments you can copy [`firmware/include/config.example.h`](firmware/include/config.example.h) to `firmware/include/config.h`; that file is gitignored. GitHub Actions can compile and publish an OTA when repository secrets are set; without them the workflow only builds.
+
+The detailed manual is in Portuguese in [`LEIA-ME.md`](LEIA-ME.md). The rest of this README is also in Portuguese. Licensed under the MIT License (see [`LICENSE`](LICENSE)).
+
+## Português
+
 Firmware, servidor e integração n8n do **rosto da Sunny**: uma placa [Waveshare ESP32-S3-Touch-LCD-1.28](https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.28) (tela redonda 1,28", toque, acelerômetro, Wi-Fi) que mostra expressões, um relógio, bolas que rolam com a inclinação, o anel de uso semanal do Grok Bot e notificações de e-mail, Teams ou do próprio Grokbot.
 
-O servidor é um app Flask-less em Python (só biblioteca padrão, `http.server`) rodando no Coolify. A placa consulta o estado pela rede, recebe firmware novo por OTA e confirma avisos com um toque.
+O servidor é um app Flask-less em Python (só biblioteca padrão, `http.server`), pensado para rodar em um container (Docker, Coolify ou equivalente). A placa consulta o estado pela rede, recebe firmware novo por OTA e confirma avisos com um toque.
 
 O manual detalhado está em [`LEIA-ME.md`](LEIA-ME.md). Este README resume o projeto, a arquitetura, como compilar e como testar — **sem senhas, tokens ou URLs secretas**.
 
@@ -189,15 +199,14 @@ Os secrets **não são criados por este repositório**. Cadastre você mesmo em 
 - **0.8.0** — quarta tela: bolas que rolam com a inclinação (QMI8658). Arrasto vertical a partir do rosto ou do relógio; outro arrasto volta. O arrasto horizontal entre rosto e relógio não muda.
 - **0.8.1** — eixos do QMI8658 alinhados à tela (a 0.8.0 mandava a gravidade 90° para o lado) e a inclinação acorda as bolas na hora. No relógio, a previsão abre com toque duplo; um toque só não abre mais.
 - **0.8.2** — modo sono depois de 1 min sem toque e sem movimento relevante: brilho bem baixo (fade suave) e carinha dormindo (olhos fechados, respiração lenta, `zZz`). Acorda com toque (esse toque não dispara ação), notificação nova ou ao mexer a placa, de volta ao brilho 200 e à tela de antes. NTP, poll e OTA seguem. `BL_SLEEP = 0` apaga de vez.
-- Reconexão do Gmail no n8n **com permissão de leitura**, feita pelo Leo.
 
 ## Pendências
 
-- Confirmar o disparo real **Gmail → n8n → /notify → placa** (e-mail de teste na aba Principal).
-- Credencial do **Microsoft Teams** ainda não existe no n8n.
-- Bateria LiPo, solda do microfone MS4030, servos SG90 quando chegarem.
-- Câmera OV2640: disputa em aberto no AliExpress.
+- Confirmar o disparo real **e-mail → n8n → /notify → placa**.
+- Credencial de **Microsoft Teams** no n8n, se quiser avisos do Teams.
+- Bateria LiPo, solda do microfone MS4030, servos SG90 (opcional, corpo).
+- Câmera OV2640 (opcional, para o corpo) ainda não integrada.
 
 ## Licença e origem
 
-Projeto pessoal do Leonardo Russo. O firmware usa LovyanGFX, WiFiManager e ArduinoJson; o gerador de certificados é o utilitário da Espressif (Apache 2.0).
+Código deste repositório sob a [licença MIT](LICENSE), Copyright (c) 2026 Leonardo Russo. O firmware usa LovyanGFX, WiFiManager e ArduinoJson; o gerador de certificados é o utilitário da Espressif (Apache 2.0).
