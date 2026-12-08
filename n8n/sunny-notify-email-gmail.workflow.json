@@ -1,5 +1,5 @@
 {
-  "name": "Sunny rosto: e-mail (Gmail) → notificação na placa",
+  "name": "Sunny Face: email (Gmail) → notification on the board",
   "nodes": [
     {
       "parameters": {
@@ -19,7 +19,7 @@
         },
         "options": {}
       },
-      "name": "Gmail: e-mail novo na caixa de entrada",
+      "name": "Gmail: new email in inbox",
       "type": "n8n-nodes-base.gmailTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -34,9 +34,9 @@
     },
     {
       "parameters": {
-        "jsCode": "// Monta o aviso para o rosto da Sunny a partir do e-mail (Gmail Trigger, modo simples ou completo).\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const fromRaw = String(j.From || (j.from && (j.from.text || (j.from.value && j.from.value[0] && (j.from.value[0].name || j.from.value[0].address)))) || '');\n  let name = fromRaw.replace(/<[^>]*>/g, '').replace(/[\"']/g, '').trim();\n  if (!name) name = fromRaw.replace(/[<>]/g, '').trim() || 'E-mail novo';\n  const subject = String(j.Subject || j.subject || '(sem assunto)').trim();\n  const labels = (j.labelIds || j.labels || []).map(l => (typeof l === 'string' ? l : (l.id || l.name || '')));\n  const important = labels.includes('IMPORTANT') || labels.includes('STARRED');\n  out.push({ json: {\n    source: 'email',\n    title: name.slice(0, 60),\n    text: subject.slice(0, 160),\n    ttl_s: 25,\n    priority: important ? 'high' : 'normal',\n    dedup_key: 'gmail:' + (j.id || j.messageId || subject),\n  }});\n}\nreturn out;"
+        "jsCode": "// Builds the alert for Sunny Face from the email (Gmail Trigger, simple or full mode).\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const fromRaw = String(j.From || (j.from && (j.from.text || (j.from.value && j.from.value[0] && (j.from.value[0].name || j.from.value[0].address)))) || '');\n  let name = fromRaw.replace(/<[^>]*>/g, '').replace(/[\"']/g, '').trim();\n  if (!name) name = fromRaw.replace(/[<>]/g, '').trim() || 'E-mail novo';\n  const subject = String(j.Subject || j.subject || '(sem assunto)').trim();\n  const labels = (j.labelIds || j.labels || []).map(l => (typeof l === 'string' ? l : (l.id || l.name || '')));\n  const important = labels.includes('IMPORTANT') || labels.includes('STARRED');\n  out.push({ json: {\n    source: 'email',\n    title: name.slice(0, 60),\n    text: subject.slice(0, 160),\n    ttl_s: 25,\n    priority: important ? 'high' : 'normal',\n    dedup_key: 'gmail:' + (j.id || j.messageId || subject),\n  }});\n}\nreturn out;"
       },
-      "name": "Montar aviso (remetente + assunto)",
+      "name": "Build alert (sender + subject)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -78,11 +78,11 @@
     },
     {
       "parameters": {
-        "content": "## Sunny rosto: avisos de e-mail\nGmail Trigger (credencial EXISTENTE \"Gmail account\") a cada minuto, só Caixa de entrada/Principal.\nMonta {source:'email', title: remetente, text: assunto} e faz POST em /notify do sunny-face; a placa pega no próximo poll (≤3 s).\n\nO header usa o **token restrito de notificação** (só cria aviso; não lê nem muda nada). Gerar/trocar: `POST /notify/token` com o token principal.\nNo arquivo do repositório fica o placeholder <NOTIFY_TOKEN>.",
+        "content": "## Sunny Face: email alerts\nGmail Trigger (EXISTING credential \"Gmail account\") every minute, Inbox/Primary only.\nBuilds {source:'email', title: sender, text: subject} and POSTs to sunny-face /notify; the board picks it up on the next poll (≤3 s).\n\nThe header uses the **restricted notification token** (it only creates alerts; it does not read or change anything). Generate/rotate: `POST /notify/token` with the main token.\nThe repository file keeps the <NOTIFY_TOKEN> placeholder.",
         "height": 260,
         "width": 420
       },
-      "name": "Sticky: o que faz",
+      "name": "Sticky: what it does",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -92,18 +92,18 @@
     }
   ],
   "connections": {
-    "Gmail: e-mail novo na caixa de entrada": {
+    "Gmail: new email in inbox": {
       "main": [
         [
           {
-            "node": "Montar aviso (remetente + assunto)",
+            "node": "Build alert (sender + subject)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Montar aviso (remetente + assunto)": {
+    "Build alert (sender + subject)": {
       "main": [
         [
           {
