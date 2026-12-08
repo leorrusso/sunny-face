@@ -2,12 +2,12 @@
 #include <esp_ota_ops.h>
 #include <Preferences.h>
 
-// Desliga a validacao automatica do core (initArduino marcaria a imagem como valida
-// logo no boot). Quem valida e o Ota::onPollOk(), depois da tela + rede funcionando.
+// Disables the core automatic validation (initArduino would mark the image valid
+// right at boot). Ota::onPollOk() does the validation, after display + network work.
 extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
-constexpr uint32_t ROLLBACK_DEADLINE_MS = 180000;  // 3 min para provar que funciona
+constexpr uint32_t ROLLBACK_DEADLINE_MS = 180000;  // 3 min to prove it works
 bool pending = false;
 volatile bool displayReady = false;
 uint32_t deadline = 0;
@@ -80,13 +80,13 @@ void bootCheck() {
   deadline = millis() + ROLLBACK_DEADLINE_MS;
   bad = nvsGet("bad");
   String tgt = nvsGet("tgt");
-  Serial.printf("[ota] fw %s em %s%s\n", SUNNY_FW_VERSION, partLabel, pending ? " (pendente de validacao)" : "");
+  Serial.printf("[ota] fw %s on %s%s\n", SUNNY_FW_VERSION, partLabel, pending ? " (pending verification)" : "");
   if (tgt.length() && tgt != SUNNY_FW_VERSION && !pending) {
-    // Tinhamos instalado "tgt", mas estamos de volta na versao antiga: rollback.
+    // We had installed "tgt", but we are back on the old version: rollback.
     const esp_partition_t* inv = esp_ota_get_last_invalid_partition();
     String why = String("a versao ") + tgt + " nao confirmou e o bootloader voltou para " + SUNNY_FW_VERSION;
     if (inv) why += String(" (") + inv->label + " invalida)";
-    Serial.println("[ota] rollback detectado: " + why);
+    Serial.println("[ota] rollback detected: " + why);
     setBadVersion(tgt);
     queueStatus("rolled_back", tgt, why);
     nvsPut("tgt", "");
@@ -101,7 +101,7 @@ void onPollOk() {
     pending = false;
     String tgt = nvsGet("tgt");
     String from = nvsGet("from");
-    Serial.println("[ota] imagem nova validada");
+    Serial.println("[ota] new image validated");
     queueStatus("ok", SUNNY_FW_VERSION, from.length() ? ("atualizada de " + from) : String("validada"));
     nvsPut("tgt", "");
     if (bad == SUNNY_FW_VERSION) setBadVersion("");
@@ -110,12 +110,12 @@ void onPollOk() {
 
 void tick(bool portalOn) {
   if (!pending) return;
-  if (portalOn) {  // usuario mexendo no Wi-Fi: da mais tempo
+  if (portalOn) {  // user changing Wi-Fi: give it more time
     deadline = millis() + ROLLBACK_DEADLINE_MS;
     return;
   }
   if ((int32_t)(millis() - deadline) >= 0) {
-    Serial.println("[ota] versao nova nao confirmou a tempo -> rollback");
+    Serial.println("[ota] new version did not confirm in time -> rollback");
     delay(50);
     esp_ota_mark_app_invalid_rollback_and_reboot();
   }

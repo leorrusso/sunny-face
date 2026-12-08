@@ -1,16 +1,16 @@
-// Tela de notificacao do rosto (desde a 0.6.0).
-// ESPELHADO em tools/preview_notify.py — mesmas medidas e cores.
+// Face notification screen (since 0.6.0).
+// MIRRORED in tools/preview_notify.py: same measurements and colors.
 #include "face.h"
 #include <math.h>
 
 namespace {
 constexpr int CX = 120;
-constexpr float SAFE_R = 106.f;           // texto fica dentro deste raio (anel em 112..118)
+constexpr float SAFE_R = 106.f;           // text stays inside this radius (ring at 112..118)
 constexpr int RING_R0 = 112, RING_R1 = 118;
 constexpr int BADGE_Y = 58;
 constexpr float BADGE_R = 25.f;
-constexpr uint32_t POP_MS = 420;          // icone "pula" ao chegar
-constexpr uint32_t FADE_MS = 300;         // texto aparece subindo
+constexpr uint32_t POP_MS = 420;          // icon "pops" on arrival
+constexpr uint32_t FADE_MS = 300;         // text appears sliding up
 constexpr uint32_t COL_EMAIL = 0x2563EB, COL_TEAMS = 0x5B5FC7, COL_GENERIC = 0x0D9488, COL_HIGH = 0xEF4444;
 
 uint32_t lerpC(uint32_t a, uint32_t b, float t) {
@@ -28,14 +28,14 @@ float easeOutBack(float t) {
   return 1.f + c3 * u * u * u + c1 * u * u;
 }
 
-// largura util de uma linha de texto entre y0 e y1 dentro do circulo
+// usable width of a text line between y0 and y1 inside the circle
 int chordWidth(int y0, int y1) {
   float d = fmaxf(fabsf((float)y0 - CX), fabsf((float)y1 - CX));
   if (d >= SAFE_R) return 0;
   return (int)(2.f * sqrtf(SAFE_R * SAFE_R - d * d)) - 8;
 }
 
-int utf8Prev(const String& s, int i) {  // inicio do codepoint antes de i
+int utf8Prev(const String& s, int i) {  // start of the codepoint before i
   i--;
   while (i > 0 && (((uint8_t)s[i]) & 0xC0) == 0x80) i--;
   return i < 0 ? 0 : i;
@@ -47,8 +47,8 @@ void fitEllipsis(LGFX_Sprite& spr, String& l, int maxW) {
   l += "...";
 }
 
-// Quebra por palavra respeitando a largura de cada linha (circulo). Palavra maior
-// que a linha e cortada por caractere. Sobrou texto -> "..." na ultima linha.
+// Word wrap respecting each line width (circle). A word longer
+// than the line is cut by character. Leftover text -> "..." on the last line.
 int wrapCircle(LGFX_Sprite& spr, const String& textIn, int y0, int lineH, int maxLines, String* out) {
   String text = textIn;
   text.replace("\n", " ");
@@ -66,7 +66,7 @@ int wrapCircle(LGFX_Sprite& spr, const String& textIn, int y0, int lineH, int ma
       if (spr.textWidth(trial) <= maxW) {
         cur = trial;
         pos = sp < 0 ? len : sp + 1;
-      } else if (!cur.length()) {  // palavra enorme: corta no limite
+      } else if (!cur.length()) {  // huge word: cut at the limit
         int cut = word.length();
         while (cut > 0 && spr.textWidth(word.substring(0, cut)) > maxW) cut = utf8Prev(word, cut);
         if (cut <= 0) cut = 1;
@@ -132,13 +132,13 @@ void Face::showNotify(NotifySource src, NotifyPrio prio, const String& title, co
   bool was = _nOn;
   _nOn = true;
   cancelReaction();
-  if (!was) snapshotForSlide(-1, now);  // entra deslizando da esquerda
+  if (!was) snapshotForSlide(-1, now);  // slides in from the left
 }
 
 void Face::hideNotify(uint32_t now) {
   if (!_nOn) return;
   _nOn = false;
-  snapshotForSlide(+1, now);  // a notificacao sai pela esquerda, o rosto entra pela direita
+  snapshotForSlide(+1, now);  // the notification exits to the left, the face enters from the right
 }
 
 void Face::drawNotifyIcon(int cx, int cy, float r, uint32_t col) {
@@ -154,7 +154,7 @@ void Face::drawNotifyIcon(int cx, int cy, float r, uint32_t col) {
       _spr.drawWideLine(x0 + ew - 3, y0 + 2, cx, cy + (int)(r * 0.06f), lw, col);
       break;
     }
-    case NS_TEAMS: {  // quadrado com "T" + cabecinha
+    case NS_TEAMS: {  // square with "T" + small head
       int q = (int)(r * 0.92f);
       int x0 = cx - q / 2 - (int)(r * 0.12f), y0 = cy - q / 2 + (int)(r * 0.04f);
       _spr.fillSmoothCircle(cx + (int)(r * 0.48f), cy - (int)(r * 0.40f), (int)fmaxf(2.f, r * 0.2f), w);
@@ -165,7 +165,7 @@ void Face::drawNotifyIcon(int cx, int cy, float r, uint32_t col) {
       _spr.fillRect(x0 + (q - sw) / 2, y0 + (int)(q * 0.2f), sw, (int)(q * 0.62f), col);
       break;
     }
-    case NS_GROKBOT: {  // olhinhos da Sunny + sorriso
+    case NS_GROKBOT: {  // Sunny's little eyes + smile
       int ew = (int)fmaxf(3.f, r * 0.30f), eh = (int)fmaxf(4.f, r * 0.52f);
       int gap = (int)(r * 0.30f);
       _spr.fillSmoothRoundRect(cx - gap - ew / 2, cy - (int)(r * 0.42f), ew, eh, ew / 2, w);
@@ -174,7 +174,7 @@ void Face::drawNotifyIcon(int cx, int cy, float r, uint32_t col) {
                    30, 150, w);
       break;
     }
-    default: {  // sininho
+    default: {  // bell
       int bw = (int)(r * 0.9f);
       _spr.fillSmoothCircle(cx, cy - (int)(r * 0.1f), bw / 2, w);
       _spr.fillRect(cx - bw / 2, cy - (int)(r * 0.1f), bw, (int)(r * 0.38f), w);
@@ -194,7 +194,7 @@ void Face::drawNotify(uint32_t now) {
   uint32_t ringCol = _nPrio == NP_HIGH ? COL_HIGH : col;
   _spr.fillScreen(_bg);
 
-  // anel de tempo: cheio ao chegar, esvazia ate sumir (sentido anti-horario a partir do topo)
+  // time ring: full on arrival, drains until it disappears (counterclockwise from the top)
   float left = 1.f - (float)t / (float)_nTtl;
   if (left < 0.f) left = 0.f;
   _spr.fillArc(CX, CX, RING_R0 + 2, RING_R1 - 1, 0, 360, lerpC(_bg, _muted, 0.14f));
@@ -212,7 +212,7 @@ void Face::drawNotify(uint32_t now) {
     _spr.fillSmoothCircle((int)lroundf(CX + cosf(a) * rm), (int)lroundf(CX + sinf(a) * rm), 3, ringCol);
   }
 
-  // halo: onda saindo do icone (a cada 1,6 s; 0,9 s se urgente)
+  // halo: wave leaving the icon (every 1.6 s; 0.9 s if urgent)
   uint32_t period = _nPrio == NP_HIGH ? 900 : 1600;
   if (_nPrio != NP_LOW && t > POP_MS) {
     float ph = (float)((t - POP_MS) % period) / (float)period;
@@ -220,11 +220,11 @@ void Face::drawNotify(uint32_t now) {
     _spr.fillArc(CX, BADGE_Y, rr, rr + 2, 0, 360, lerpC(_bg, ringCol, 0.55f * (1.f - ph)));
   }
 
-  // icone com "pulo" na chegada
+  // icon with a "pop" on arrival
   float k = t >= POP_MS ? 1.f : easeOutBack((float)t / POP_MS);
   if (k < 0.05f) k = 0.05f;
   drawNotifyIcon(CX, BADGE_Y, BADGE_R * k, col);
-  // bolinha com a contagem quando tem mais na fila
+  // dot with the count when there are more in the queue
   if (_nPending > 1 && t > POP_MS / 2) {
     int bx = CX + 19, by = BADGE_Y - 19;
     _spr.fillSmoothCircle(bx, by, 9, _bg);
@@ -235,7 +235,7 @@ void Face::drawNotify(uint32_t now) {
     _spr.drawString(String(_nPending > 9 ? 9 : _nPending), bx, by + 1);
   }
 
-  // textos sobem e aparecem
+  // texts slide up and appear
   float f = t <= 80 ? 0.f : fminf(1.f, (float)(t - 80) / FADE_MS);
   float e = 1.f - (1.f - f) * (1.f - f);
   int dy = (int)lroundf((1.f - e) * 10.f);
@@ -266,7 +266,7 @@ void Face::drawNotify(uint32_t now) {
     y += 18;
   }
 
-  // dica discreta embaixo
+  // discreet hint at the bottom
   _spr.setFont(&fonts::efontJA_10);
   _spr.setTextDatum(middle_center);
   _spr.setTextColor(lerpC(_bg, _muted, 0.8f * e));

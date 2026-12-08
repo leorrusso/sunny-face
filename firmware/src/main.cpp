@@ -1,5 +1,5 @@
-// Sunny — rosto fisico (Waveshare ESP32-S3-Touch-LCD-1.28)
-// Mostra a expressao que o servidor manda e reage ao toque.
+// Sunny: physical face (Waveshare ESP32-S3-Touch-LCD-1.28)
+// Shows the expression sent by the server and reacts to touch.
 #include <Arduino.h>
 #include <time.h>
 #include <Preferences.h>
@@ -14,52 +14,52 @@ static LGFX lcd;
 static Face face;
 
 static constexpr uint32_t FRAME_MS = 33;          // ~30 fps
-static constexpr uint32_t LONG_PRESS_MS = 4000;   // segurar 4 s abre o portal
+static constexpr uint32_t LONG_PRESS_MS = 4000;   // holding for 4 s opens the portal
 
-// 0.8.2 — modo sono. O prazo sem toque (e sem mexer a placa) e este numero.
+// 0.8.2: sleep mode. This is the delay without a touch (and without moving the board).
 static constexpr uint32_t BACKLIGHT_IDLE_MS = 60000;
-static constexpr uint8_t BL_ON = 200;             // brilho acordado (PWM do pino 2)
-static constexpr uint8_t BL_SLEEP = 18;           // brilho dormindo; 0 apaga e pausa o desenho
-static constexpr uint32_t BL_FADE_MS = 720;       // fade suave ao dormir e ao acordar
-static constexpr uint32_t NAP_FRAME_MS = 100;     // carinha dormindo, ~10 fps
-static constexpr uint32_t BL_MOTION_MS = 120;     // periodo da leitura do acelerometro
-static constexpr float BL_STILL_G = 0.06f;        // ~3°; ruido de mesa fica abaixo
-static constexpr float BL_MOTION_G = 0.25f;       // ~14° fora da pose de repouso
-static constexpr float BL_MOTION_BURST_G = 0.50f; // um tranco so ja conta
-static constexpr uint8_t BL_MOTION_HITS = 2;      // leituras seguidas acima de BL_MOTION_G
-static constexpr uint8_t BL_SETTLE_N = 5;         // ~0,6 s numa pose que ja contou como mexer
-static constexpr uint8_t BL_ADOPT_N = 67;         // ~8 s num desvio menor vira repouso, sem acender
+static constexpr uint8_t BL_ON = 200;             // awake brightness (pin 2 PWM)
+static constexpr uint8_t BL_SLEEP = 18;           // sleeping brightness; 0 turns it off and pauses drawing
+static constexpr uint32_t BL_FADE_MS = 720;       // smooth fade when falling asleep and waking up
+static constexpr uint32_t NAP_FRAME_MS = 100;     // sleeping face, ~10 fps
+static constexpr uint32_t BL_MOTION_MS = 120;     // accelerometer read period
+static constexpr float BL_STILL_G = 0.06f;        // ~3°; table noise stays below
+static constexpr float BL_MOTION_G = 0.25f;       // ~14° away from the resting pose
+static constexpr float BL_MOTION_BURST_G = 0.50f; // a single jolt already counts
+static constexpr uint8_t BL_MOTION_HITS = 2;      // consecutive reads above BL_MOTION_G
+static constexpr uint8_t BL_SETTLE_N = 5;         // ~0.6 s in a pose that already counted as moving
+static constexpr uint8_t BL_ADOPT_N = 67;         // ~8 s in a smaller deviation becomes the resting pose, without waking
 
 static uint32_t touchStart = 0;
 static bool touching = false, longFired = false;
-static bool swallowTouch = false;  // toque que acendeu a tela: vale ate soltar, sem acao
+static bool swallowTouch = false;  // touch that woke the screen: lasts until release, no action
 static int touchX = 0, touchY = 0;
 static uint8_t tapCycle = 0;
 
-static FaceConfig liveCfg;  // sticky: comeca nos defaults, so muda campo a campo
+static FaceConfig liveCfg;  // sticky: starts from the defaults, only changes field by field
 static uint32_t lastRxId = 0;
 static bool seenRxId = false;
 
-// ---- telas: rosto <-> relogio (arrasto horizontal); bolas no arrasto vertical --
-// userView = o que o Leo escolheu (salvo na NVS), inclusive as bolas (0.8.0).
-// peekUntil = rosto aparece por cima do relogio ou das bolas (recado / reacao).
-// Gesto do tempo (0.8.1): TOQUE DUPLO parado no RELOGIO. Um toque so nao abre.
-// Nao mexe no toque do rosto (reacao), no toque duplo do rosto (uso), no toque
-// da notificacao (ack) nem no arrasto horizontal.
-// Arrasto vertical (rosto ou relogio) abre as bolas; outro arrasto volta.
-// Na tela de bolas o toque nao reage e nao manda /tap. Com o tempo na tela,
-// outro toque (depois de 500 ms) ou ~20 s volta ao relogio; arrasto so fecha.
+// ---- screens: face <-> watch (horizontal swipe); balls on vertical swipe --
+// userView = what the user chose (saved in NVS), including the balls (0.8.0).
+// peekUntil = face appears on top of the watch or the balls (message / reaction).
+// Weather gesture (0.8.1): stationary DOUBLE TAP on the WATCH FACE. A single tap does not open it.
+// Does not affect tapping the face (reaction), double-tapping the face (usage), tapping
+// a notification (ack), or the horizontal swipe.
+// Vertical swipe (face or watch) opens the balls; another swipe goes back.
+// On the balls screen a tap does not react and does not send /tap. With the weather on screen,
+// another tap (after 500 ms) or ~20 s returns to the watch face; a swipe only closes it.
 static View userView = VIEW_FACE;
 static uint32_t peekUntil = 0;
-static String lastText;            // ultimo texto do servidor ja visto
+static String lastText;            // last server text already seen
 static bool seenServerView = false;
-static String lastServerView;      // config.view (opcional) — so aplica quando muda
-static int pendingDir = 0;         // direcao da proxima transicao
-static bool pendingVert = false;   // true = desliza na vertical (entrada das bolas)
-static View returnView = VIEW_WATCH;  // para onde as bolas voltam no arrasto
+static String lastServerView;      // config.view (optional): only applied when it changes
+static int pendingDir = 0;         // direction of the next transition
+static bool pendingVert = false;   // true = slide vertically (balls entering)
+static View returnView = VIEW_WATCH;  // where the balls return to on a swipe
 
-static constexpr uint32_t PEEK_MAX_MS = 15000;   // recado novo: rosto por ate 15 s
-static constexpr uint32_t PEEK_MIN_MS = 4000;    // ... e pelo menos 4 s (se o texto sumir antes)
+static constexpr uint32_t PEEK_MAX_MS = 15000;   // new message: face for up to 15 s
+static constexpr uint32_t PEEK_MIN_MS = 4000;    // ... and at least 4 s (if the text disappears earlier)
 static uint32_t peekStart = 0;
 
 static void saveView(View v) {
@@ -89,20 +89,20 @@ static const char* viewName(View v) {
 
 static bool peeking(uint32_t now) { return peekUntil && (int32_t)(peekUntil - now) > 0; }
 
-// ---- toque -----------------------------------------------------------------
-// Gesto: rastreia inicio/fim do dedo (> 60 px no eixo dominante, < 900 ms).
-// Horizontal alterna rosto/relogio; vertical abre ou fecha as bolas.
-// Reforco: registrador do CST816S (0x01 cima, 0x02 baixo, 0x03 esquerda, 0x04 direita).
-// Reacao do toque so dispara quando ja da para saber que NAO e arrasto.
+// ---- touch -----------------------------------------------------------------
+// Gesture: tracks the start/end of the finger (> 60 px on the dominant axis, < 900 ms).
+// Horizontal toggles face/watch; vertical opens or closes the balls.
+// Reinforcement: CST816S register (0x01 up, 0x02 down, 0x03 left, 0x04 right).
+// The tap reaction only fires once it is clear that it is NOT a swipe.
 static constexpr int SWIPE_MIN_DX = 60;
-static constexpr int SWIPE_ARM_DX = 25;    // com o registrador de gesto confirmando
+static constexpr int SWIPE_ARM_DX = 25;    // when the gesture register confirms
 static constexpr uint32_t SWIPE_MAX_MS = 900;
-static constexpr int STILL_PX = 14;         // ate aqui ainda e "parado"
+static constexpr int STILL_PX = 14;         // up to here it is still "still"
 static constexpr uint32_t HOLD_REACT_MS = 220;
 
-// Toque duplo (0.5.0): 2o toque comecando ate 400 ms depois de soltar o 1o, perto dele,
-// pede ao servidor uma leitura nova do uso semanal. O 1o toque reage normalmente
-// (sem atraso); o 2o nao reage — vira o pedido de uso.
+// Double tap (0.5.0): 2nd tap starting within 400 ms of releasing the 1st, close to it,
+// asks the server for a new weekly usage reading. The 1st tap reacts normally
+// (no delay); the 2nd does not react: it becomes the usage request.
 static constexpr uint32_t DOUBLE_TAP_MS = 400;
 static constexpr int DOUBLE_TAP_PX = 60;
 static uint32_t lastTapUp = 0;
@@ -110,12 +110,12 @@ static int lastTapX = 0, lastTapY = 0;
 static View lastTapView = VIEW_FACE;
 static bool dblCandidate = false;
 
-// feedback do pedido de uso
-static uint32_t usageAskedAt = 0;     // toque duplo feito, esperando a resposta
-static String usageMsg;               // recado curto ("tente em 7 min")
+// usage request feedback
+static uint32_t usageAskedAt = 0;     // double tap done, waiting for the response
+static String usageMsg;               // short message ("tente em 7 min")
 static uint32_t usageMsgUntil = 0;
 
-// Previsao: pedida so quando a tela abre. A resposta chega na task de rede.
+// Forecast: requested only when the screen opens. The response arrives in the network task.
 static bool weatherWait = false;
 static uint32_t weatherWaitSince = 0;
 
@@ -126,17 +126,17 @@ static void openWeather(uint32_t now) {
     weatherWait = true;
     weatherWaitSince = now ? now : 1;
     Net::queueWeather();
-    Serial.println("[ui] toque duplo no relogio -> tempo");
+    Serial.println("[ui] double tap on watch -> weather");
   } else {
     weatherWait = false;
     face.failWeather(now);
-    Serial.println("[ui] tempo sem rede");
+    Serial.println("[ui] weather without network");
   }
 }
 
-// ---- notificacoes (0.6.0) ---------------------------------------------------
-// O servidor manda a 1a pendente em /state ("notify"). Mostra por ttl_s; toque
-// (ou arrasto) fecha antes. Os dois casos mandam POST /notify/ack.
+// ---- notifications (0.6.0) ---------------------------------------------------
+// The server sends the 1st pending one in /state ("notify"). Shown for ttl_s; a tap
+// (or swipe) closes it earlier. Both cases send POST /notify/ack.
 static uint32_t notifShownId = 0;
 static uint32_t ackedIds[6] = {0};
 static uint8_t ackedPos = 0;
@@ -152,7 +152,7 @@ static void dismissNotify(const char* reason, uint32_t now) {
   Net::queueNotifyAck(notifShownId, reason);
   ackedIds[ackedPos] = notifShownId;
   ackedPos = (ackedPos + 1) % 6;
-  Serial.printf("[notify] #%lu fechada (%s)\n", (unsigned long)notifShownId, reason);
+  Serial.printf("[notify] #%lu closed (%s)\n", (unsigned long)notifShownId, reason);
   notifShownId = 0;
   face.hideNotify(now);
 }
@@ -172,25 +172,25 @@ static bool touchAllowed() { return Net::status() != NET_PORTAL && !Net::otaActi
 
 static void doTapReaction(uint32_t now) {
   if (face.notifyOn() || face.weatherOn()) return;
-  if (face.view() != VIEW_FACE || !touchAllowed()) return;  // watchface: toque nao reage
+  if (face.view() != VIEW_FACE || !touchAllowed()) return;  // watch face: tap does not react
   face.startReaction((Reaction)(tapCycle % RX_COUNT), now);
   tapCycle = (uint8_t)((tapCycle + 1) % RX_COUNT);
   face.update(now);
   face.render(now);
 }
 
-// ---- modo sono (0.8.2) ------------------------------------------------------
-// Depois de BACKLIGHT_IDLE_MS sem toque e sem mexer a placa, o PWM do pino 2
-// desce ate BL_SLEEP e a tela mostra a carinha dormindo (olhos fechados,
-// respiracao lenta, zZz). BL_SLEEP == 0 apaga de vez e pausa o desenho.
-// Acordar (toque que nao vira gesto, notify novo, ou o acelerometro) volta
-// o brilho a BL_ON e a tela que estava (relogio, rosto, bolas).
-// Poll, OTA e NTP seguem na task de rede nos dois casos.
+// ---- sleep mode (0.8.2) ------------------------------------------------------
+// After BACKLIGHT_IDLE_MS without a touch and without moving the board, the pin 2 PWM
+// goes down to BL_SLEEP and the screen shows the sleeping face (closed eyes,
+// slow breathing, zZz). BL_SLEEP == 0 turns it off completely and pauses drawing.
+// Waking (a touch that does not become a gesture, a new notify, or the accelerometer) restores
+// the brightness to BL_ON and the screen that was showing (watch, face, balls).
+// Polling, OTA, and NTP keep running in the network task in both cases.
 //
-// O giroscopio continua desligado. O acelerometro (±4 g, 62 Hz) fica ligado
-// enquanto o chip responder: dezenas de µA e uma leitura a cada 120 ms, pouco
-// perto do LED. Na tela de bolas quem le e o gravity(); aqui so se reaproveita
-// essa amostra. Sem o chip, mexer a placa nao acorda.
+// The gyroscope stays off. The accelerometer (±4 g, 62 Hz) stays on
+// as long as the chip responds: tens of µA and one read every 120 ms, little
+// compared to the LED. On the balls screen gravity() does the reading; here that sample
+// is only reused. Without the chip, moving the board does not wake it.
 static bool blAsleep = false;
 static bool blForceFrame = false;
 static uint32_t lastActivity = 0;
@@ -237,22 +237,22 @@ static void blWake(uint32_t now, const char* why) {
   lastActivity = now;
   if (!blAsleep && blTo == BL_ON) return;
   blAsleep = false;
-  blForceFrame = true;  // desenha ja a tela de verdade, sem esperar o quadro
+  blForceFrame = true;  // draw the real screen right away, without waiting for the frame
   blSetTarget(BL_ON, now);
-  Serial.printf("[bl] acordou (%s)\n", why);
+  Serial.printf("[bl] woke up (%s)\n", why);
 }
 
 static void blSleep(uint32_t now) {
   if (blAsleep) return;
   blAsleep = true;
   blSetTarget(BL_SLEEP, now);
-  Serial.println(BL_SLEEP ? "[bl] dormiu" : "[bl] apagou");
+  Serial.println(BL_SLEEP ? "[bl] fell asleep" : "[bl] turned off");
 }
 
-// true = mexeram o bastante para contar como atividade (adiar ou acender).
-// A pose de repouso gruda no ruido. Longe dela, a inclinacao acumula: uma
-// pegada lenta tambem passa de BL_MOTION_G. So uma pose parada de verdade
-// vira o novo repouso (rapido se ja contou como mexer, lento se foi pouco).
+// true = moved enough to count as activity (postpone or wake).
+// The resting pose sticks through the noise. Away from it, the tilt accumulates: a
+// slow pickup also passes BL_MOTION_G. Only a truly still pose
+// becomes the new resting pose (quickly if it already counted as moving, slowly if it was little).
 static bool blPollMotion(uint32_t now) {
   if (!Imu::ok()) return false;
   if (!Imu::running()) {
@@ -263,7 +263,7 @@ static bool blPollMotion(uint32_t now) {
 
   float ax, ay, az;
   if (ballsSampling()) {
-    // gravity() da tela de bolas ja leu neste quadro (ou no anterior).
+    // gravity() of the balls screen already read in this frame (or the previous one).
     if (!Imu::lastAccel(ax, ay, az)) return false;
   } else if (!Imu::accel(ax, ay, az)) {
     return false;
@@ -271,7 +271,7 @@ static bool blPollMotion(uint32_t now) {
   motLast = now;
 
   float mag2 = ax * ax + ay * ay + az * az;
-  if (mag2 < 0.25f) return false;  // sensor acabou de ligar, ainda sem gravidade
+  if (mag2 < 0.25f) return false;  // sensor just turned on, no gravity yet
 
   if (!motHave) {
     motAx = motPx = ax;
@@ -310,14 +310,14 @@ static bool blPollMotion(uint32_t now) {
     motHits = 0;
   }
 
-  // O contador longo (desvio pequeno) nao pode zerar a pose no mesmo
-  // instante em que a inclinacao acaba de passar do limiar.
+  // The long counter (small deviation) must not reset the pose at the same
+  // moment the tilt has just passed the threshold.
   if (d2 >= BL_MOTION_G * BL_MOTION_G && motSettle > BL_SETTLE_N) motSettle = 0;
 
   if (v2 < BL_STILL_G * BL_STILL_G) {
-    // Pose que ja e "mexer": adota rapido, senao a luz nao dorme na mao.
-    // Desvio menor: so adota depois de um tempo longo, para uma pegada lenta
-    // ainda passar de BL_MOTION_G e contar.
+    // Pose that already counts as "moving": adopt quickly, otherwise the light will not sleep in your hand.
+    // Smaller deviation: only adopt after a long time, so a slow pickup
+    // can still pass BL_MOTION_G and count.
     uint8_t need = (d2 >= BL_MOTION_G * BL_MOTION_G) ? BL_SETTLE_N : BL_ADOPT_N;
     if (++motSettle >= need) {
       motAx = ax;
@@ -339,18 +339,18 @@ static void blBegin(uint32_t now) {
   lcd.setBrightness(BL_ON);
 }
 
-// dx/dy: o eixo que nao e o gesto fica 0. Horizontal segue alternando rosto e
-// relogio. Vertical (e qualquer arrasto com as bolas na tela) entra ou sai delas.
+// dx/dy: the axis that is not the gesture is set to 0. Horizontal keeps toggling face and
+// watch. Vertical (and any swipe with the balls on screen) enters or leaves them.
 static void onSwipe(int dx, int dy, uint32_t now) {
   if (!touchAllowed()) return;
-  if (face.notifyOn()) {  // arrastar tambem fecha a notificacao (sem trocar de tela)
+  if (face.notifyOn()) {  // swiping also closes the notification (without switching screens)
     dismissNotify("swipe", now);
     return;
   }
-  if (face.weatherOn()) {  // fecha a previsao e fica na tela de baixo (o relogio)
+  if (face.weatherOn()) {  // closes the forecast and stays on the screen below (the watch face)
     face.hideWeather(now);
     weatherWait = false;
-    Serial.println("[ui] arrasto fecha o tempo");
+    Serial.println("[ui] swipe closes weather");
     return;
   }
   View shown = face.view();
@@ -364,7 +364,7 @@ static void onSwipe(int dx, int dy, uint32_t now) {
     }
     peekUntil = 0;
     pendingVert = vertical;
-    if (vertical) pendingDir = dy < 0 ? +1 : -1;  // dedo p/ cima -> tela entra por baixo
+    if (vertical) pendingDir = dy < 0 ? +1 : -1;  // finger up -> screen enters from below
     else pendingDir = dx < 0 ? +1 : -1;
     face.cancelReaction();
     saveView(userView);
@@ -374,7 +374,7 @@ static void onSwipe(int dx, int dy, uint32_t now) {
   userView = (shown == VIEW_FACE) ? VIEW_WATCH : VIEW_FACE;
   peekUntil = 0;
   pendingVert = false;
-  pendingDir = dx < 0 ? +1 : -1;  // arrastou p/ esquerda -> tela nova entra pela direita
+  pendingDir = dx < 0 ? +1 : -1;  // swiped left -> new screen enters from the right
   face.cancelReaction();
   saveView(userView);
   Serial.printf("[ui] arrasto dx=%d -> %s\n", dx, viewName(userView));
@@ -383,22 +383,22 @@ static void onSwipe(int dx, int dy, uint32_t now) {
 static void handleTouch(uint32_t now) {
   lgfx::touch_point_t tp;
   bool down = lcd.getTouch(&tp) > 0;
-  // Modo sono (ou apagando, se BL_SLEEP for 0): este contato so acorda.
-  // Nao reage, nao manda /tap, nao abre o tempo, nao confirma notify e nao
-  // conta como arrasto.
+  // Sleep mode (or off, if BL_SLEEP is 0): this contact only wakes.
+  // No reaction, no /tap, does not open the weather, does not acknowledge notify, and does not
+  // count as a swipe.
   if (blAsleep) {
     if (down) {
       swallowTouch = true;
       touching = false;
       dblCandidate = false;
       lastTapUp = 0;
-      blWake(now, "toque");
+      blWake(now, "touch");
     }
     return;
   }
   if (swallowTouch) {
     if (down) {
-      lastActivity = now;  // dedo ainda em cima: nao apaga no meio do toque
+      lastActivity = now;  // finger still down: do not dim in the middle of the touch
       return;
     }
     swallowTouch = false;
@@ -430,8 +430,8 @@ static void handleTouch(uint32_t now) {
     touchY = tp.y;
     int mv = max(abs(touchX - startX), abs(touchY - startY));
     if (mv > maxMove) maxMove = mv;
-    // segurando parado: reage como antes (sem esperar soltar)
-    // (2o toque de um possivel duplo: so reage se segurar mais, ai deixa de ser duplo)
+    // holding still: reacts as before (without waiting for release)
+    // (2nd tap of a possible double: only reacts if held longer, then it is no longer a double)
     if (dblCandidate && now - touchStart >= 500) dblCandidate = false;
     if (!reacted && !dblCandidate && maxMove <= STILL_PX && now - touchStart >= HOLD_REACT_MS) {
       reacted = true;
@@ -456,17 +456,17 @@ static void handleTouch(uint32_t now) {
     bool horiz = abs(dx) > abs(dy) * 3 / 2;
     bool vert = abs(dy) > abs(dx) * 3 / 2;
     bool gestLR = (gestSeen == 0x03 || gestSeen == 0x04) && gestChanged;
-    bool gestUD = (gestSeen == 0x01 || gestSeen == 0x02) && gestChanged;  // CST816S: cima / baixo
+    bool gestUD = (gestSeen == 0x01 || gestSeen == 0x02) && gestChanged;  // CST816S: up / down
     bool swipeH = !longFired && dur < SWIPE_MAX_MS &&
                   ((abs(dx) >= SWIPE_MIN_DX && horiz) || (gestLR && abs(dx) >= SWIPE_ARM_DX && horiz));
     bool swipeV = !longFired && dur < SWIPE_MAX_MS &&
                   ((abs(dy) >= SWIPE_MIN_DX && vert) || (gestUD && abs(dy) >= SWIPE_ARM_DX && vert));
     if (swipeH || swipeV) {
-      if (reacted) face.cancelReaction();  // (raro) segurou parado e depois arrastou
+      if (reacted) face.cancelReaction();  // (rare) held still and then swiped
       if (swipeH) onSwipe(dx != 0 ? dx : (gestSeen == 0x03 ? -1 : 1), 0, now);
       else onSwipe(0, dy != 0 ? dy : (gestSeen == 0x01 ? -1 : 1), now);
     } else if (!longFired && dur < 800 && maxMove <= STILL_PX * 2) {
-      // toque curto: com notificacao na tela = fechar (ack); senao reage e avisa o servidor
+      // short tap: with a notification on screen = close (ack); otherwise reacts and notifies the server
       if (face.notifyOn()) {
         dismissNotify("tap", now);
         lastTapUp = 0;
@@ -474,11 +474,11 @@ static void handleTouch(uint32_t now) {
         if (face.weatherTapCloses(now)) {
           face.hideWeather(now);
           weatherWait = false;
-          Serial.println("[ui] toque -> fecha tempo");
+          Serial.println("[ui] tap -> closes weather");
         }
         lastTapUp = 0;
       } else if (face.view() == VIEW_WATCH && touchAllowed()) {
-        // 0.8.1: um toque so no relogio nao abre o tempo (confundia com outros gestos).
+        // 0.8.1: a single tap on the watch face does not open the weather (it got mixed up with other gestures).
         bool second = lastTapUp && lastTapView == VIEW_WATCH && (now - lastTapUp) <= DOUBLE_TAP_MS &&
                       abs(touchX - lastTapX) <= DOUBLE_TAP_PX && abs(touchY - lastTapY) <= DOUBLE_TAP_PX;
         if (second) {
@@ -491,14 +491,14 @@ static void handleTouch(uint32_t now) {
           lastTapView = VIEW_WATCH;
         }
       } else if (face.view() == VIEW_BALLS) {
-        lastTapUp = 0;  // toque nas bolas nao reage e nao manda /tap
+        lastTapUp = 0;  // tap on the balls does not react and does not send /tap
       } else if (face.view() == VIEW_FACE && touchAllowed()) {
         if (dblCandidate && !reacted) {
-          lastTapUp = 0;  // um triplo nao vira dois duplos
+          lastTapUp = 0;  // a triple tap does not become two double taps
           usageAskedAt = now ? now : 1;
           usageMsgUntil = 0;
           Net::queueUsageRefresh(touchX, touchY);
-          Serial.println("[ui] toque duplo -> atualizar uso");
+          Serial.println("[ui] double tap -> refresh usage");
         } else {
           if (!reacted) doTapReaction(now);
           Net::queueTap(touchX, touchY);
@@ -531,14 +531,14 @@ void setup() {
   userView = loadView();
   returnView = userView == VIEW_BALLS ? VIEW_WATCH : userView;
 #ifdef SUNNY_QEMU
-  userView = VIEW_WATCH;  // teste no QEMU: comeca no relogio
+  userView = VIEW_WATCH;  // QEMU test: starts on the watch face
   returnView = VIEW_WATCH;
 #endif
   face.setView(userView, 0, millis());
   Ota::setDisplayReady();
-  Mic::begin();  // placeholder, nao faz nada ainda
+  Mic::begin();  // placeholder, does nothing yet
   Net::begin();
-  lastActivity = millis();  // o autoConnect pode ter bloqueado; o minuto comeca agora
+  lastActivity = millis();  // autoConnect may have blocked; the minute starts now
 }
 
 void loop() {
@@ -547,29 +547,29 @@ void loop() {
   Net::loop();
   handleTouch(now);
   if (blPollMotion(now)) {
-    if (blAsleep) blWake(now, "movimento");
-    else lastActivity = now;  // inclinando ou pegando: nao apaga no meio
+    if (blAsleep) blWake(now, "motion");
+    else lastActivity = now;  // tilting or picking up: do not dim in the middle
   }
   blFade(now);
 
   uint32_t gap = (blAsleep && BL_SLEEP > 0) ? NAP_FRAME_MS : FRAME_MS;
   if (!blForceFrame && (uint32_t)(now - lastFrame) < gap) {
-    // Apagada de vez (BL_SLEEP == 0): alivia a CPU. No fade e no sono o passo
-    // fica curto para o PWM ser suave e o toque/IMU nao esperarem o quadro.
+    // Fully off (BL_SLEEP == 0): eases the CPU. During the fade and sleep the step
+    // stays short so the PWM is smooth and touch/IMU do not wait for the frame.
     delay(blBlank() && blCur == 0 ? 8 : (blAsleep ? 4 : 1));
     return;
   }
   blForceFrame = false;
   lastFrame = now;
 
-  // 1) decide expressao + legenda
+  // 1) decide expression + caption
   Expr expr = EX_IDLE;
   String caption;
   NetStatus ns = Net::status();
   RemoteState rs;
   bool offline = false;
 
-  if (Net::otaActive()) ns = NET_CONNECTING;  // desenhado abaixo
+  if (Net::otaActive()) ns = NET_CONNECTING;  // drawn below
   switch (ns) {
     case NET_PORTAL:
       caption = "Wi-Fi: conecte em " + Net::apName();
@@ -593,7 +593,7 @@ void loop() {
           expr = rs.expr;
           caption = rs.text;
         }
-        // recado novo enquanto esta na watchface -> mostra o rosto um pouco
+        // new message while on the watch face -> shows the face for a bit
         if (caption.length() && caption != lastText && userView != VIEW_FACE) {
           peekStart = now;
           peekUntil = now + PEEK_MAX_MS;
@@ -620,10 +620,10 @@ void loop() {
         if (rs.cfgClock) liveCfg.clock = rs.clock;
         face.setConfig(liveCfg);
         if (rs.hasReaction) {
-          // Primeiro id visto so e registrado (evita repetir a ultima reacao no boot).
+          // The first id seen is only recorded (avoids repeating the last reaction at boot).
           if (seenRxId && rs.reactionId != lastRxId && rs.reactionOk) {
             face.startReaction(rs.reaction, now);
-            if (userView != VIEW_FACE) {  // reacao remota aparece no rosto e volta
+            if (userView != VIEW_FACE) {  // remote reaction appears on the face and returns
               uint32_t until = now + 2800;
               if (!peeking(now) || (int32_t)(until - peekUntil) > 0) {
                 if (!peeking(now)) peekStart = now;
@@ -638,7 +638,7 @@ void loop() {
       }
       break;
   }
-  // A reacao local e desenhada pelo Face e nao e sobrescrita pelo poll.
+  // The local reaction is drawn by Face and is not overwritten by the poll.
 
   if (Net::otaActive()) {
     int pct = Net::otaProgress();
@@ -655,7 +655,7 @@ void loop() {
   face.setCaption(caption);
   face.setOffline(offline);
 
-  // anel do uso semanal (so no rosto; some sem dado do servidor)
+  // weekly usage ring (face only; hidden without server data)
   {
     UsageResult ur;
     uint32_t retry = 0;
@@ -682,11 +682,11 @@ void loop() {
     face.setUsage(pct, busy, note);
   }
 
-  // notificacao: mostra a pendente do servidor (nunca durante portal/OTA/sem URL)
+  // notification: shows the pending one from the server (never during portal/OTA/missing URL)
   {
     bool blocked = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
     if (face.notifyOn() && (blocked || face.notifyExpired(now))) {
-      if (blocked) {  // nao confirma: volta a aparecer depois
+      if (blocked) {  // does not acknowledge: it shows up again later
         notifShownId = 0;
         face.hideNotify(now);
       } else {
@@ -701,13 +701,13 @@ void loop() {
       }
       face.showNotify(notifySourceFromName(rs.notifySource.c_str()), notifyPrioFromName(rs.notifyPriority.c_str()),
                       rs.notifyTitle, rs.notifyText, rs.notifyTtl * 1000UL, rs.notifyPending, now);
-      blWake(now, "notify");  // acende, ou reinicia os 15 s para dar tempo de ler
+      blWake(now, "notify");  // wakes, or restarts the 15 s to give time to read
       Serial.printf("[notify] #%lu %s: %s\n", (unsigned long)rs.notifyId, rs.notifySource.c_str(),
                     rs.notifyTitle.c_str());
     }
   }
 
-  // previsao: resultado do GET /weather, desiste se demorar, some sozinha
+  // forecast: result of GET /weather, gives up if it takes too long, closes by itself
   {
     Net::WeatherInfo wi;
     if (Net::takeWeather(wi)) {
@@ -733,9 +733,9 @@ void loop() {
     }
   }
 
-  // 2) qual tela mostrar
+  // 2) which screen to show
   if (peeking(now) && !caption.length() && !face.reacting(now) && now - peekStart >= PEEK_MIN_MS)
-    peekUntil = 0;  // recado sumiu: volta ao relogio
+    peekUntil = 0;  // message gone: back to the watch face
   if (peekUntil && !peeking(now)) peekUntil = 0;
   bool forceFace = Net::otaActive() || ns == NET_PORTAL || ns == NET_NO_URL;
   View want = (!forceFace && !peeking(now)) ? userView : VIEW_FACE;
@@ -748,16 +748,16 @@ void loop() {
   }
   face.setWatchNet(ns == NET_ONLINE ? WN_ONLINE : ns == NET_CONNECTING ? WN_CONNECTING : WN_OFFLINE);
 
-  // Portal, "falta a URL" e OTA ficam no brilho normal: sao a tela de trabalho.
+  // The portal, "Falta a URL", and OTA stay at normal brightness: they are the working screen.
   if (forceFace && blAsleep) blWake(now, "status");
   else if (!blAsleep && !forceFace && !touching && !swallowTouch &&
            (uint32_t)(now - lastActivity) >= BACKLIGHT_IDLE_MS)
     blSleep(now);
 
-  // 3) anima e desenha (sprite inteiro -> sem flicker).
-  // BL_SLEEP == 0: nao desenha; o painel guarda o ultimo quadro. Poll, OTA e
-  // NTP ja rodaram. Com brilho de sono, a carinha dormindo vai a ~10 fps e a
-  // tela de verdade (relogio, rosto, bolas) volta no acordar, ja atualizada.
+  // 3) animate and draw (full sprite -> no flicker).
+  // BL_SLEEP == 0: does not draw; the panel keeps the last frame. Polling, OTA, and
+  // NTP already ran. With sleep brightness, the sleeping face runs at ~10 fps and the
+  // real screen (watch, face, balls) returns on waking, already up to date.
   if (blBlank()) return;
   if (blAsleep) {
     face.renderNap(now);
