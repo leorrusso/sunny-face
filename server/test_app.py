@@ -182,12 +182,12 @@ class ServerTests(unittest.TestCase):
         import hashlib
         fake = b"\xe9" + b"\x00" * 100 + b"0.9.1\x00" + os.urandom(5000)
         sha = hashlib.sha256(fake).hexdigest()
-        # sem token
+        # no token
         code, _, _ = self.raw("/firmware/upload?version=0.9.1", "POST", fake)
         self.assertEqual(code, 401)
         code, _, _ = self.raw("/firmware/latest", token=None)
         self.assertEqual(code, 401)
-        # versão errada / sem magia / versão fora do binário
+        # wrong version / no magic byte / version not in the binary
         code, b, _ = self.raw("/firmware/upload?version=abc", "POST", fake, token=self.token)
         self.assertEqual(code, 400)
         code, b, _ = self.raw("/firmware/upload?version=0.9.1", "POST", b"\x00" + fake[1:], token=self.token)
@@ -196,7 +196,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 400)
         code, b, _ = self.raw("/firmware/upload?version=0.9.1&sha256=" + "0"*64, "POST", fake, token=self.token)
         self.assertEqual(code, 400)
-        # upload sem publicar
+        # upload without publishing
         code, b, _ = self.raw("/firmware/upload?version=0.9.1&publish=0&sha256=" + sha, "POST", fake, token=self.token)
         self.assertEqual(code, 200, b)
         meta = json.loads(b)
@@ -204,7 +204,7 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(meta["published"])
         code, body, _ = self.req("/state", token=self.token)
         self.assertNotIn("version", body["firmware"])
-        # publica
+        # publish
         code, body, _ = self.req("/firmware/publish", "POST", {"version": "0.9.1"}, token=self.token)
         self.assertEqual(code, 200)
         code, body, _ = self.req("/firmware/latest", token=self.token)
@@ -225,12 +225,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 401)
         code, _, _ = self.raw("/firmware/download/9.9.9", token=self.token)
         self.assertEqual(code, 404)
-        # botão
+        # button
         code, body, _ = self.req("/ota", "POST", {}, token=self.token)
         self.assertEqual(body["ota_id"], id0 + 1)
         code, body, _ = self.req("/state", token=self.token)
         self.assertEqual(body["firmware"]["id"], id0 + 1)
-        # status da placa
+        # board status
         code, body, _ = self.req("/firmware/status", "POST", {"device": "Sunny-TEST", "fw": "0.3.0", "partition": "app0",
             "status": "rolled_back", "version": "0.9.1", "detail": "x"}, token=self.token)
         self.assertEqual(code, 200)
@@ -242,13 +242,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(d["partition"], "app0")
         self.assertEqual(d["ota"]["status"], "rolled_back")
         self.assertEqual(body["latest"]["version"], "0.9.1")
-        # persistência
+        # persistence
         self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "firmware", "sunny-rosto-0.9.1.bin")))
         idx = json.load(open(os.path.join(self.tmp.name, "firmware", "index.json")))
         self.assertEqual(idx["latest"], "0.9.1")
         devs = json.load(open(os.path.join(self.tmp.name, "devices.json")))
         self.assertIn("Sunny-TEST", devs)
-        # recarrega do disco
+        # reload from disk
         with self.mod.lock:
             self.mod.fwdb = {"latest": None, "ota_id": 0, "versions": {}}
             self.mod.devices = {}
@@ -263,7 +263,7 @@ class ServerTests(unittest.TestCase):
         code, b, _ = self.raw("/firmware/upload?version=0.3.0&publish=0", "POST", p.read_bytes(), token=self.token)
         self.assertEqual(code, 200, b)
         code, b, _ = self.raw("/firmware/upload?version=0.3.1&publish=0", "POST", p.read_bytes(), token=self.token)
-        self.assertEqual(code, 400)  # versão errada para esse binário
+        self.assertEqual(code, 400)  # wrong version for that binary
 
     def test_page_has_firmware_card(self):
         code, body, _ = self.req("/")
@@ -284,7 +284,7 @@ class ServerTests(unittest.TestCase):
         threading.Thread(target=hs.serve_forever, daemon=True).start()
         hook_url = "http://127.0.0.1:%d/hook/SECRETPATH" % hs.server_address[1]
         try:
-            # sem auth
+            # no auth
             self.assertEqual(self.req("/usage")[0], 401)
             self.assertEqual(self.req("/usage", "POST", {"pct": 5})[0], 401)
             # seed
@@ -298,10 +298,10 @@ class ServerTests(unittest.TestCase):
             self.assertIn("refreshing", st["usage"])
             self.assertEqual(self.req("/usage", "POST", {"pct": "x"}, token=self.token)[0], 400)
             self.assertEqual(self.req("/usage", "POST", {"pct": 3, "resets_at": "amanhã"}, token=self.token)[0], 400)
-            # sem webhook -> 409
+            # no webhook -> 409
             code, b, _ = self.req("/usage/refresh", "POST", {}, token=self.token)
             self.assertEqual(code, 409)
-            # http recusado sem a flag
+            # http rejected without the flag
             os.environ.pop("SUNNY_ALLOW_HTTP_HOOK", None)
             self.assertEqual(self.req("/usage/webhook", "POST", {"url": hook_url, "key": "K"}, token=self.token)[0], 400)
             os.environ["SUNNY_ALLOW_HTTP_HOOK"] = "1"
@@ -311,13 +311,13 @@ class ServerTests(unittest.TestCase):
                                   "header_name": "X-Sender-Key", "header_format": "{key}"}, token=self.token)
             self.assertEqual(code, 200, b)
             self.assertTrue(b["configured"])
-            # nunca devolve segredos
+            # never returns secrets
             for path in ("/usage", "/state", "/"):
                 _, body, _ = self.req(path, token=self.token)
                 raw = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.assertNotIn(b"SECRETPATH", raw)
                 self.assertNotIn(b"KEY-123", raw)
-            # pedido pela página
+            # request from the page
             code, b, _ = self.req("/usage/refresh", "POST", {"source": "teste"}, token=self.token)
             self.assertEqual(code, 202, b)
             self.assertTrue(b["usage"]["refreshing"])
@@ -331,17 +331,17 @@ class ServerTests(unittest.TestCase):
             _, ov, _ = self.req("/usage", token=self.token)
             self.assertEqual(ov["log"][-1]["status"], 200)
             self.assertTrue(ov["usage"]["refreshing"])
-            # rate limit (1 a cada 10 min) — também pela placa
+            # rate limit (1 every 10 min), also from the board
             code, b, _ = self.req("/usage/refresh", "POST", {}, token=self.token)
             self.assertEqual(code, 429)
             code, b, _ = self.req("/tap", "POST", {"event": "usage_refresh", "device": "Sunny-TEST", "fw": "0.5.0"}, token=self.token)
             self.assertEqual(code, 200)
             self.assertEqual(b["usage_refresh"], "rate_limited")
-            # /usage novo encerra o "atualizando"
+            # a new /usage ends the "updating" state
             code, b, _ = self.req("/usage", "POST", {"pct": 9.0}, token=self.token)
             self.assertFalse(b["usage"]["refreshing"])
-            self.assertEqual(b["usage"]["resets_at"], 1795612020)  # mantém o anterior
-            # depois de 10 min: placa pede, webhook falha (401) -> refreshing some, log guarda status
+            self.assertEqual(b["usage"]["resets_at"], 1795612020)  # keeps the previous one
+            # after 10 min: board requests, webhook fails (401) -> refreshing clears, log keeps the status
             with self.mod.lock:
                 self.mod.usage_meta["last_ok_at"] -= 700
                 self.mod.usage_meta["last_attempt_at"] -= 700
@@ -356,14 +356,14 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(ov["log"][-1]["status"], 401)
             self.assertEqual(ov["log"][-1]["source"], "placa")
             self.assertFalse(ov["usage"]["refreshing"])
-            # falha não segura 10 min, só 30 s
+            # a failure does not hold for 10 min, only 30 s
             self.assertLess(ov["next_refresh_at"] - time.time(), 31)
-            # persistência
+            # persistence
             self.mod.usage = {}; self.mod.usage_hook = {}
             self.mod.load()
             self.assertEqual(self.mod.usage["pct"], 9.0)
             self.assertTrue(self.mod.hook_configured())
-            # remover
+            # remove
             code, b, _ = self.req("/usage/webhook", "POST", {"clear": True}, token=self.token)
             self.assertFalse(b["configured"])
         finally:
@@ -391,19 +391,19 @@ class ServerTests(unittest.TestCase):
                               "priority": "high"}, token=self.token)
         id2 = b["id"]
         code, st, _ = self.req("/state", token=self.token)
-        self.assertEqual(st["notify"]["id"], id2)          # alta prioridade primeiro
+        self.assertEqual(st["notify"]["id"], id2)          # high priority first
         self.assertEqual(st["notify"]["pending"], 2)
         code, b, _ = self.req("/notify/ack", "POST", {"id": id2}, token=self.token)
         self.assertTrue(b["acked"]); self.assertEqual(b["notify"]["id"], id1)
         self.assertEqual(b["notify"]["source"], "email")
         self.assertEqual(b["notify"]["text"], "Reunião movida para 15h")
-        self.assertEqual(b["notify"]["ttl_s"], 3)           # mínimo 3 s
+        self.assertEqual(b["notify"]["ttl_s"], 3)           # minimum 3 s
         code, b, _ = self.req("/notify/ack", "POST", {"id": id1, "reason": "timeout"}, token=self.token)
         code, st, _ = self.req("/state", token=self.token)
         self.assertIsNone(st["notify"])
         code, ov, _ = self.req("/notify", token=self.token)
         self.assertEqual([e["reason"] for e in ov["recent"]][-2:], ["tap", "timeout"])
-        # dedup também vale depois do ack
+        # dedup also applies after the ack
         code, b, _ = self.req("/notify", "POST", {"source": "email", "title": "dup", "dedup_key": "m1"}, token=self.token)
         self.assertTrue(b["duplicate"])
         for i in range(15):
@@ -616,7 +616,7 @@ class ServerTests(unittest.TestCase):
             self.assertIn("appid=super-secret-key", calls[-1])
             self.assertNotIn("super-secret-key", json.dumps(body))
             self.assertNotIn("super-secret-key", json.dumps(self.mod._weather_cache))
-            # coordenada invalida cai no padrao de Cotia
+            # invalid coordinate falls back to the Cotia default
             os.environ["WEATHER_LAT"] = "abc"
             os.environ["WEATHER_CACHE_S"] = "0"
             code, body, _ = self.req("/weather", token=self.token)
