@@ -3,7 +3,7 @@
 #include "balls.h"
 #include "display.h"
 
-// Expressoes suportadas (nomes iguais aos do JSON do endpoint)
+// Supported expressions (names match the endpoint JSON)
 enum Expr : uint8_t {
   EX_IDLE = 0,
   EX_HAPPY,
@@ -16,11 +16,11 @@ enum Expr : uint8_t {
 };
 
 const char* exprName(Expr e);
-// Aceita nomes em ingles e apelidos em pt-BR ("feliz", "triste"...). Desconhecido -> EX_IDLE.
+// Accepts English names and pt-BR aliases ("feliz", "triste"...). Unknown -> EX_IDLE.
 Expr exprFromName(const char* s);
 
-// Reacoes locais (toque na tela ou config.reaction do servidor).
-// Nao fazem parte de "expression" do GET /state.
+// Local reactions (screen tap or config.reaction from the server).
+// They are not part of "expression" in GET /state.
 enum Reaction : uint8_t {
   RX_HAPPY = 0,
   RX_SURPRISED,
@@ -35,22 +35,22 @@ enum Reaction : uint8_t {
 };
 
 const char* reactionName(Reaction r);
-// Aceita ingles e pt-BR. Desconhecido -> RX_COUNT (invalido).
+// Accepts English and pt-BR. Unknown -> RX_COUNT (invalid).
 Reaction reactionFromName(const char* s);
 
-// Aparencia vinda de config (ou defaults do firmware).
+// Appearance from config (or firmware defaults).
 struct FaceConfig {
-  uint32_t accent = 0x7C3AED;  // cor de destaque
-  bool dark = false;           // theme: "dark" ou "light"
-  bool clock = false;          // relogio HH:MM no idle sem legenda
+  uint32_t accent = 0x7C3AED;  // accent color
+  bool dark = false;           // theme: "dark" or "light"
+  bool clock = false;          // HH:MM clock in idle with no caption
 };
 
-// Telas salvas na NVS: rosto, relogio, bolas (0.8.0).
-// Arrasto horizontal alterna rosto <-> relogio. Arrasto vertical abre as bolas.
-// A previsao (0.7.0) nao e uma View salva: e um overlay por cima do relogio.
+// Screens saved in NVS: face, watch, balls (0.8.0).
+// Horizontal swipe toggles face <-> watch. Vertical swipe opens the balls.
+// The forecast (0.7.0) is not a saved View: it is an overlay on top of the watch face.
 enum View : uint8_t { VIEW_FACE = 0, VIEW_WATCH = 1, VIEW_BALLS = 2 };
 
-// Condicoes do GET /weather. O servidor manda o nome; o rotulo pt-BR vem junto.
+// GET /weather conditions. The server sends the name; the pt-BR label comes along.
 enum WeatherCond : uint8_t {
   WC_CLEAR = 0,
   WC_PARTLY,
@@ -64,25 +64,25 @@ enum WeatherCond : uint8_t {
 
 enum WeatherPhase : uint8_t { WP_LOADING = 0, WP_OK, WP_ERROR };
 
-// Notificacoes (desde a 0.6.0): fonte define icone e cor.
+// Notifications (since 0.6.0): the source defines the icon and color.
 enum NotifySource : uint8_t { NS_GENERIC = 0, NS_EMAIL, NS_TEAMS, NS_GROKBOT };
 enum NotifyPrio : uint8_t { NP_LOW = 0, NP_NORMAL, NP_HIGH };
 NotifySource notifySourceFromName(const char* s);
 NotifyPrio notifyPrioFromName(const char* s);
 
-// Indicador de rede desenhado na watchface
+// Network indicator drawn on the watch face
 enum WatchNet : uint8_t { WN_ONLINE = 0, WN_CONNECTING, WN_OFFLINE };
 
-// Parametros continuos do rosto. Tudo e interpolado entre expressoes,
-// entao as transicoes ficam suaves. ESPELHADO em tools/preview.py — se
-// mudar aqui, mude la tambem.
+// Continuous face parameters. Everything is interpolated between expressions,
+// so transitions are smooth. MIRRORED in tools/preview.py: if you
+// change it here, change it there too.
 struct FaceParams {
   float eyeW, eyeH, eyeY, eyeGap, radius;
   float lookX, lookY;
-  float happy;   // 0..1  recorte em arco (olhos "^ ^")
-  float sad;     // px    inclinacao da palpebra (cantos externos caidos)
-  float blush;   // 0..1  bochechas
-  float mouth;   // -1 tristinho, 0 nada, +1 sorriso
+  float happy;   // 0..1  arc cutout (eyes "^ ^")
+  float sad;     // px    eyelid tilt (outer corners drooping)
+  float blush;   // 0..1  blush
+  float mouth;   // -1 sad, 0 none, +1 smile
 };
 
 class Face {
@@ -90,43 +90,43 @@ class Face {
   bool begin(LGFX* lcd);
   void setExpression(Expr e);
   Expr expression() const { return _expr; }
-  void setCaption(const String& text);   // max ~40 caracteres, quebra em 2 linhas
+  void setCaption(const String& text);   // max ~40 characters, wraps to 2 lines
   void setOffline(bool off) { _offline = off; }
   void setConfig(const FaceConfig& cfg);
-  void setProgress(int pct) { _progress = pct; }  // anel de progresso (OTA); -1 = esconde
-  // Anel do uso semanal na borda do rosto. pct < 0 = sem anel. refreshing = pulsa.
-  // note: texto pequeno embaixo ("" = mostra "8%"), ex.: "atualizando uso...".
+  void setProgress(int pct) { _progress = pct; }  // progress ring (OTA); -1 = hidden
+  // Weekly usage ring at the edge of the face. pct < 0 = no ring. refreshing = pulses.
+  // note: small text at the bottom ("" = shows "8%"), e.g. "atualizando uso...".
   void setUsage(float pct, bool refreshing, const String& note);
   const FaceConfig& config() const { return _cfg; }
-  void startReaction(Reaction r, uint32_t nowMs);  // encaixa na hora (~1 quadro)
-  void cancelReaction();                           // volta a interpolar a expressao
+  void startReaction(Reaction r, uint32_t nowMs);  // snaps in immediately (~1 frame)
+  void cancelReaction();                           // goes back to interpolating the expression
   bool reacting(uint32_t nowMs) const { return _rxUntil != 0 && nowMs < _rxUntil; }
-  void update(uint32_t nowMs);           // avanca animacao
-  void render(uint32_t nowMs);           // desenha no sprite e envia para a tela
-  // Modo sono (0.8.2): olhos fechados, respiracao lenta, zZz. Nao mexe na
-  // expressao, na tela salva nem na reacao — acordar volta ao render() normal.
+  void update(uint32_t nowMs);           // advances the animation
+  void render(uint32_t nowMs);           // draws into the sprite and sends it to the screen
+  // Sleep mode (0.8.2): closed eyes, slow breathing, zZz. Does not touch the
+  // expression, the saved screen, or the reaction; waking returns to the normal render().
   void renderNap(uint32_t nowMs);
 
-  // dir: +1 = tela nova entra pela direita (ou por baixo, se vertical),
-  // -1 = entra pela esquerda (ou por cima), 0 = troca sem animacao.
+  // dir: +1 = new screen enters from the right (or from below, if vertical),
+  // -1 = enters from the left (or from above), 0 = switch without animation.
   void setView(View v, int dir, uint32_t nowMs, bool vertical = false);
   View view() const { return _view; }
   void setWatchNet(WatchNet n) { _wnet = n; }
 
-  // Tela de notificacao (por cima do rosto e do relogio). ttlMs = quanto fica na tela.
+  // Notification screen (on top of the face and the watch face). ttlMs = how long it stays on screen.
   void showNotify(NotifySource src, NotifyPrio prio, const String& title, const String& text, uint32_t ttlMs,
                   int pending, uint32_t nowMs);
-  void hideNotify(uint32_t nowMs);  // desliza de volta para o rosto/relogio
+  void hideNotify(uint32_t nowMs);  // slides back to the face/watch
   bool notifyOn() const { return _nOn; }
   bool notifyExpired(uint32_t nowMs) const { return _nOn && nowMs - _nStart >= _nTtl; }
 
-  // Previsao (0.7.0). Abre por cima da watchface; toque de novo ou o prazo devolve o relogio.
+  // Forecast (0.7.0). Opens on top of the watch face; another tap or the timeout returns the watch face.
   void showWeather(uint32_t nowMs);
   void hideWeather(uint32_t nowMs);
   bool weatherOn() const { return _wOn; }
   bool weatherLoading() const { return _wOn && _wPhase == WP_LOADING; }
   bool weatherExpired(uint32_t nowMs) const;
-  // O toque que abre (e um segundo toque imediato) nao fecha.
+  // The tap that opens it (and an immediate second tap) does not close it.
   bool weatherTapCloses(uint32_t nowMs) const;
   void setWeather(int temp, bool hasMin, int tmin, bool hasMax, int tmax, const char* condition,
                   const char* label, const char* place, uint32_t nowMs);
@@ -169,7 +169,7 @@ class Face {
   String _caption, _lines[2], _watchLine;
   View _view = VIEW_FACE;
   WatchNet _wnet = WN_CONNECTING;
-  LGFX_Sprite* _old = nullptr;  // copia do ultimo quadro p/ transicao (PSRAM)
+  LGFX_Sprite* _old = nullptr;  // copy of the last frame for the transition (PSRAM)
   bool _oldOk = false;
   uint32_t _slideStart = 0;
   int _slideDir = 0;
@@ -190,7 +190,7 @@ class Face {
 
   Reaction _rx = RX_HAPPY;
   uint32_t _rxStart = 0, _rxUntil = 0;
-  int _winkSide = 1;  // +1 direita, -1 esquerda (alterna)
+  int _winkSide = 1;  // +1 right, -1 left (alternates)
 
   bool _nOn = false;
   NotifySource _nSrc = NS_GENERIC;

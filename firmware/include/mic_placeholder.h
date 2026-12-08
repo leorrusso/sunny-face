@@ -1,39 +1,39 @@
 #pragma once
 // ============================================================================
-//  MICROFONE MS4030 (I2S MEMS) — PLACEHOLDER, AINDA NAO IMPLEMENTADO
+//  MS4030 MICROPHONE (I2S MEMS): PLACEHOLDER, NOT IMPLEMENTED YET
 // ============================================================================
-//  Nada aqui inicializa hardware. O arquivo so documenta a ligacao e reserva
-//  os pinos para a proxima etapa (captura I2S + envio de audio).
+//  Nothing here initializes hardware. The file only documents the wiring and reserves
+//  the pins for the next step (I2S capture + audio streaming).
 //
-//  Conector SH1.0 da placa: 6 GPIOs livres = 15, 16, 17, 18, 21, 33
-//  (+ alimentacao e GND no mesmo conector; confirme a ordem fisica dos fios
-//   pela serigrafia/esquematico da Waveshare antes de ligar).
+//  Board SH1.0 connector: 6 free GPIOs = 15, 16, 17, 18, 21, 33
+//  (+ power and GND on the same connector; check the physical order of the wires
+//   against the Waveshare silkscreen/schematic before connecting).
 //
-//  Ligacao proposta (microfone I2S padrao, mesmo esquema do INMP441):
+//  Proposed wiring (standard I2S microphone, same scheme as the INMP441):
 //
 //     MS4030        ESP32-S3-Touch-LCD-1.28
 //     ------        -----------------------
-//     VDD   ------> 3V3   (NUNCA 5 V / VSYS)
+//     VDD   ------> 3V3   (NEVER 5 V / VSYS)
 //     GND   ------> GND
-//     SCK   ------> GPIO15   (BCLK, clock de bit)
-//     WS    ------> GPIO16   (LRCLK, seleciona canal)
-//     SD    ------> GPIO17   (dados do microfone -> ESP32)
-//     L/R   ------> GND      (canal esquerdo; se a plaquinha tiver esse pino)
+//     SCK   ------> GPIO15   (BCLK, bit clock)
+//     WS    ------> GPIO16   (LRCLK, channel select)
+//     SD    ------> GPIO17   (microphone data -> ESP32)
+//     L/R   ------> GND      (left channel; if the breakout has that pin)
 //
-//  Orcamento de pinos (so existem 6):
-//     mic I2S   = 3 pinos (15, 16, 17)
-//     servos    = 1 pino cada SG90 (sinal) -> sobram 18, 21 e 33
-//     => mic + 2 servos + 1 livre cabem; mic + 2 servos + teclado de 6 teclas
-//        NAO cabem ao mesmo tempo, a menos que o teclado seja I2C (aproveitando
-//        GPIO6/7 do touch) ou USB. Alto-falante (MAX98357A) precisa de mais
-//        1 pino de dados (BCLK/WS podem ser compartilhados com o mic) -> usaria
-//        o GPIO33.
-//     Servos SG90 puxam ate ~700 mA nos picos: alimentar por fonte 5 V separada
-//     (GND comum), nunca pelo 3V3 da placa.
+//  Pin budget (there are only 6):
+//     mic I2S   = 3 pins (15, 16, 17)
+//     servos    = 1 pin per SG90 (signal) -> 18, 21, and 33 left
+//     => mic + 2 servos + 1 free fit; mic + 2 servos + 6-key keypad do
+//        NOT fit at the same time, unless the keypad is I2C (reusing
+//        GPIO6/7 from touch) or USB. A speaker (MAX98357A) needs one more
+//        data pin (BCLK/WS can be shared with the mic) -> it would use
+//        GPIO33.
+//     SG90 servos draw up to ~700 mA at peaks: power them from a separate 5 V supply
+//     (common GND), never from the board 3V3.
 //
-//  Proxima etapa (quando for implementar):
-//     - driver I2S (driver/i2s.h no core 2.x), 16 kHz, 32 bits -> 16 bits
-//     - so transmitir enquanto expressao == "listening" ou com toque segurado
+//  Next step (when implementing):
+//     - I2S driver (driver/i2s.h in core 2.x), 16 kHz, 32 bits -> 16 bits
+//     - only stream while expression == "listening" or while a touch is held
 // ============================================================================
 
 #define MIC_I2S_SCK  15
@@ -42,7 +42,7 @@
 #define MIC_SAMPLE_RATE 16000
 
 namespace Mic {
-// Nao faz nada por enquanto; existe para o main.cpp ja ter o ponto de entrada.
+// Does nothing for now; exists so main.cpp already has the entry point.
 inline void begin() {}
 inline bool available() { return false; }
 }
