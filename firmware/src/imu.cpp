@@ -12,8 +12,8 @@ static constexpr uint8_t REG_CTRL7 = 0x08;
 static constexpr uint8_t REG_AX = 0x35;
 static constexpr uint8_t WHO_OK = 0x05;
 
-// CTRL1: ADDR_AI para leitura em sequencia. O dado I2C continua little-endian
-// (AX_L = bits baixos), igual ao demo da Waveshare desta placa.
+// CTRL1: ADDR_AI for sequential reads. The I2C data is still little-endian
+// (AX_L = low bits), same as the Waveshare demo for this board.
 static constexpr uint8_t CTRL1_AI = 0x40;
 // CTRL2: ±4 g (aFS=001) + 62,5 Hz (aODR=0111). 8192 LSB/g.
 static constexpr uint8_t CTRL2_4G_62HZ = 0x17;
@@ -24,18 +24,18 @@ static constexpr float LSB_PER_G = 8192.f;
 static constexpr uint32_t I2C_HZ = 400000;
 static constexpr int I2C_PORT = 0;
 
-// Gravidade na tela: +gx puxa para a direita, +gy para baixo (rotacao 0, USB embaixo).
-// 0.8.0 usava gx = -ax e gy = ay. Com o relogio em pe as bolas iam para a
-// DIREITA, nao para baixo: o eixo vertical do chip entrava no X da tela
-// (vetor girado 90° no sentido anti-horario). A foto de lado confirma o
-// mesmo quarto de volta. Correcao: girar o vetor 90° no sentido horario,
-// (gx, gy) = (-gy_antigo, gx_antigo) = (-ay, -ax).
+// Gravity on screen: +gx pulls right, +gy pulls down (rotation 0, USB at the bottom).
+// 0.8.0 used gx = -ax and gy = ay. With the watch upright, the balls went to the
+// RIGHT, not down: the chip vertical axis was mapped to the screen X
+// (vector rotated 90° counterclockwise). A sideways photo confirms the
+// same quarter turn. Fix: rotate the vector 90° clockwise,
+// (gx, gy) = (-old_gy, old_gx) = (-ay, -ax).
 static constexpr float kGxFromAy = -1.f;
 static constexpr float kGyFromAx = -1.f;
 
 static constexpr float SHAKE_JERK_G = 1.15f;  // |da| entre leituras
 static constexpr uint32_t SHAKE_GAP_MS = 450;
-static constexpr float DEAD_G = 0.012f;  // ~0.7°, so zera ruido com a placa parada
+static constexpr float DEAD_G = 0.012f;  // ~0.7°, only zeroes noise with the board still
 
 static uint8_t sAddr = 0;
 static bool sOk = false;
@@ -79,12 +79,12 @@ bool Imu::begin() {
     if (sOk) break;
   }
   if (!sOk) {
-    Serial.println("[imu] QMI8658 ausente");
+    Serial.println("[imu] QMI8658 not found");
     return false;
   }
   uint8_t rev = 0;
   readRegs(REG_REV, &rev, 1);
-  // Sensores off antes de mudar fundo de escala (folha de dados).
+  // Sensors off before changing full-scale range (datasheet).
   writeReg(REG_CTRL7, CTRL7_OFF);
   delay(2);
   writeReg(REG_CTRL1, CTRL1_AI);
@@ -101,10 +101,10 @@ bool Imu::running() { return sOk && sRun; }
 
 enum class AccelRead : uint8_t { NotReady, Fail, Ok };
 
-// Uma leitura do acelerometro. NotReady = desligado ou ainda no tempo de
-// ligar (sem tocar no I2C). Fail = erro de barramento, com o mesmo limite
-// de 8 falhas de antes. No oitavo erro o sensor e pausado e o retorno e
-// NotReady, para nao devolver amostra cacheada de um chip dado como morto.
+// One accelerometer read. NotReady = off or still in the start-up
+// window (no I2C access). Fail = bus error, with the same limit
+// of 8 failures as before. On the eighth error the sensor is paused and the return is
+// NotReady, so it does not return a cached sample from a chip considered dead.
 static AccelRead readSample(float& ax, float& ay, float& az) {
   if (!sOk || !sRun) return AccelRead::NotReady;
   uint32_t now = millis();
@@ -113,7 +113,7 @@ static AccelRead readSample(float& ax, float& ay, float& az) {
   uint8_t buf[6];
   if (!readRegs(REG_AX, buf, 6)) {
     if (++sFails >= 8) {
-      Serial.println("[imu] leitura falhou, pausando");
+      Serial.println("[imu] read failed, pausing");
       sOk = false;
       sRun = false;
       return AccelRead::NotReady;
@@ -130,7 +130,7 @@ static AccelRead readSample(float& ax, float& ay, float& az) {
   sHaveRaw = true;
   if (!sLogged && fabsf(az) > 0.45f) {
     sLogged = true;
-    Serial.printf("[imu] amostra ax=%.2f ay=%.2f az=%.2f g\n", ax, ay, az);
+    Serial.printf("[imu] sample ax=%.2f ay=%.2f az=%.2f g\n", ax, ay, az);
   }
   return AccelRead::Ok;
 }
