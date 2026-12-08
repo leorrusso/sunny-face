@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prévia da tela de notificação (0.6.0). ESPELHA src/notify_view.cpp
-(mesmas medidas e cores; fonte DejaVu no lugar da efont da placa).
-Uso: python3 tools/preview_notify.py [pasta_saida]"""
+"""Preview of the notification screen (0.6.0). MIRRORS src/notify_view.cpp
+(same measurements and colors; DejaVu font instead of the board's efont).
+Usage: python3 tools/preview_notify.py [output_dir]"""
 import math, os, sys
 from PIL import Image, ImageDraw, ImageFont
 
@@ -141,7 +141,7 @@ def notify_frame(src, title, text, *, prio="normal", pending=1, left=0.72, t_ms=
         d.text((s(CX), s(y)), l, font=fb, fill=hexcol(lerp_color(ink, muted, 0.45)), anchor="mt"); y += 18
     d.text((s(CX), s(207)), "toque para fechar", font=F(9), fill=hexcol(lerp_color(bg, muted, 0.8)), anchor="mm")
     img = img.resize((240, 240), Image.LANCZOS)
-    # moldura redonda (o que aparece fora do círculo não existe na tela)
+    # round frame (whatever shows outside the circle does not exist on the screen)
     m = Image.new("L", (240 * S, 240 * S), 0)
     ImageDraw.Draw(m).ellipse([0, 0, 240 * S - 1, 240 * S - 1], fill=255)
     m = m.resize((240, 240), Image.LANCZOS)
@@ -176,7 +176,7 @@ if __name__ == "__main__":
         im = notify_frame(**kw)
         im.save(os.path.join(out, name + ".png"))
         tiles.append((name.replace("notify_", ""), im))
-    # chegada: quadros da animação
+    # arrival: animation frames
     anim = [("%d ms" % t, notify_frame("email", "Carleone Peças", "Pedido confirmado", t_ms=t, left=1 - t / 20000))
             for t in (60, 180, 300, 600)]
     sheet(tiles, 3).save(os.path.join(out, "notificacoes.png"))
