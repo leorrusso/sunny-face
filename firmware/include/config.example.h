@@ -1,10 +1,10 @@
 #pragma once
-// Exemplo dos valores que o portal cativo (WiFiManager) grava na NVS da placa.
-// O firmware NÃO inclui este arquivo — SSID, senha, URL e token NÃO ficam
-// compilados no código. Configure tudo na tela "Wi-Fi: conecte em Sunny-XXXX".
+// Example of the values the captive portal (WiFiManager) stores in the board NVS.
+// The firmware does NOT include this file: SSID, password, URL, and token are NOT
+// compiled into the code. Configure everything from the "Wi-Fi: conecte em Sunny-XXXX" screen.
 //
-// Se for experimentar um config.h local, copie este arquivo para
-// firmware/include/config.h (está no .gitignore) e NÃO faça commit.
+// To experiment with a local config.h, copy this file to
+// firmware/include/config.h (listed in .gitignore) and do NOT commit it.
 
 #define WIFI_SSID          "<WIFI_SSID>"
 #define WIFI_PASSWORD      "<WIFI_PASSWORD>"

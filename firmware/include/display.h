@@ -38,12 +38,12 @@ class LGFX : public lgfx::LGFX_Device {
       cfg.offset_y = 0;
       cfg.offset_rotation = 0;
       cfg.readable = false;
-      // invert: IPS/GC9A01 deste módulo precisa de INVON; se estivesse
-      // errado o off-white viraria quase preto (negativo), não azul-claro.
+      // invert: the IPS/GC9A01 of this module needs INVON; if it were
+      // wrong, the off-white would turn nearly black (negative), not light blue.
       cfg.invert = true;
-      // rgb_order: true = RGB (MADCTL sem bit BGR). O fundo #FAF7F2
-      // (quente, R>B) estava aparecendo azul-claro (#F2F7FA) — clássico
-      // troca de R e B. Por isso este bit, e não o invert.
+      // rgb_order: true = RGB (MADCTL without the BGR bit). The #FAF7F2 background
+      // (warm, R>B) was showing up light blue (#F2F7FA): the classic
+      // R/B swap. That is why this bit is set, not invert.
       cfg.rgb_order = true;
       cfg.dlen_16bit = false;
       cfg.bus_shared = false;
@@ -56,7 +56,7 @@ class LGFX : public lgfx::LGFX_Device {
       cfg.freq = 44100;
       cfg.pwm_channel = 7;
       _light.config(cfg);
-#ifndef SUNNY_QEMU  // QEMU nao emula o LEDC (divisao por zero)
+#ifndef SUNNY_QEMU  // QEMU does not emulate the LEDC (division by zero)
       _panel.setLight(&_light);
 #endif
     }

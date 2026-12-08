@@ -2,14 +2,14 @@
 #include <Arduino.h>
 #include "display.h"
 
-// Tela "bolas" (0.8.0, eixos corrigidos na 0.8.1): gravidade do QMI8658.
-// Desenha no sprite que o Face ja usa (um buffer so, sem flicker).
+// "Balls" screen (0.8.0, axes fixed in 0.8.1): QMI8658 gravity.
+// Draws into the sprite Face already uses (a single buffer, no flicker).
 class Balls {
  public:
   void begin();
-  void setActive(bool on);  // fora da tela: para a fisica. O acelerometro fica com o main.
-  // force redesenha mesmo com as bolas paradas (transicao deslizando).
-  // Devolve false se o sprite nao mudou — da para pular o push.
+  void setActive(bool on);  // off screen: stops the physics. The accelerometer belongs to main.
+  // force redraws even when the balls are still (sliding transition).
+  // Returns false if the sprite did not change, so the push can be skipped.
   bool draw(LGFX_Sprite& spr, uint32_t bg, uint32_t ink, uint32_t accent, uint32_t muted, bool force);
 
  private:

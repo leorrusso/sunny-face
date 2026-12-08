@@ -5,23 +5,23 @@
 #include <time.h>
 #include <sys/time.h>
 
-// Mundo em pixels. O relogio fica num disco no centro; as bolas batem nele
-// e na borda redonda, entao em repouso elas emolduram a hora.
+// World in pixels. The clock sits in a disk at the center; the balls bounce off it
+// and off the round edge, so at rest they frame the time.
 static constexpr float CX = 120.f;
 static constexpr float WALL_R = 110.f;
 static constexpr float HUB_R = 42.f;
-static constexpr float G_PX = 1400.f;   // px/s^2 por 1 g — inclinacao leve ja rola
-static constexpr float DAMP = 0.95f;    // 1/s; deslizam ate o lado baixo
+static constexpr float G_PX = 1400.f;   // px/s^2 per 1 g: a slight tilt already rolls them
+static constexpr float DAMP = 0.95f;    // 1/s; they slide toward the low side
 static constexpr float E_HIT = 0.62f;
 static constexpr float MAX_V = 720.f;
 static constexpr int SUB = 3;
 static constexpr float SLEEP_V = 8.f;   // px/s
-static constexpr float WAKE_G = 0.02f;  // ~1° de mudanca no vetor acorda na hora
-static constexpr int SLEEP_FRAMES = 6;  // ~200 ms realmente paradas
+static constexpr float WAKE_G = 0.02f;  // ~1° change in the vector wakes them immediately
+static constexpr int SLEEP_FRAMES = 6;  // ~200 ms really still
 
-// A primeira cor segue o destaque do tema; as outras ja existem na UI
-// (ambar do anel de uso, rosa da lingua) ou sao saturadas o bastante
-// para aparecer no claro e no escuro.
+// The first color follows the theme accent; the others already exist in the UI
+// (usage ring amber, tongue pink) or are saturated enough
+// to show up in both light and dark themes.
 static const uint32_t kFixed[] = {0xF59E0B, 0xE85A7A, 0x14B8C7, 0x34C759, 0x5B8DEF, 0xF97316};
 
 static inline uint32_t lerpC(uint32_t a, uint32_t b, float t) {
@@ -60,8 +60,8 @@ void Balls::reset() {
 void Balls::setActive(bool on) {
   if (on == _on) return;
   _on = on;
-  // 0.8.2: o main mantem o acelerometro ligado (a luz apagada acorda com ele).
-  // Desligar aqui zeraria a referencia da sacudida no meio de uma leitura.
+  // 0.8.2: main keeps the accelerometer on (the dimmed screen wakes with it).
+  // Turning it off here would reset the shake reference in the middle of a read.
   if (on) {
     _lastMs = 0;
     _asleep = false;
@@ -162,7 +162,7 @@ void Balls::simulate() {
   _lastMs = now;
   dt = clampf(dt, 0.001f, 0.05f);
 
-  // Le o IMU todo quadro, mesmo dormindo: acordar nao pode esperar o filtro.
+  // Reads the IMU every frame, even while asleep: waking must not wait for the filter.
   float rgx = _fgx, rgy = _fgy;
   bool shaken = false;
   bool haveSample = false;
@@ -179,7 +179,7 @@ void Balls::simulate() {
     }
   }
   if (!Imu::ok()) {
-    // Sem chip: um giro bem leve, so para a tela nao ficar morta.
+    // No chip: a very gentle rotation, just so the screen does not look dead.
     float t = now * 0.0011f;
     rgx = cosf(t) * 0.14f;
     rgy = sinf(t) * 0.14f;
@@ -196,7 +196,7 @@ void Balls::simulate() {
   }
   if (shaken) scatter();
   if (tiltChanged) {
-    // A amostra nova entra quase inteira: a inclinacao vale neste quadro.
+    // The new sample goes in almost entirely: the tilt applies in this frame.
     _fgx = _fgx * 0.20f + rgx * 0.80f;
     _fgy = _fgy * 0.20f + rgy * 0.80f;
     _asleep = false;
@@ -238,9 +238,9 @@ void Balls::simulate() {
   for (int i = 0; i < N; i++) {
     Ball& b = _b[i];
     if (b.vx * b.vx + b.vy * b.vy > SLEEP_V * SLEEP_V) moving = true;
-    // Equilibrio instavel: uma bola parada no lado de cima do disco central
-    // fica grudada se a velocidade zera exatamente ali. Um empurrãozinho
-    // tangente faz ela descer.
+    // Unstable equilibrium: a ball resting on the top side of the central disk
+    // gets stuck if its velocity reaches zero exactly there. A small tangential
+    // nudge makes it roll down.
     if (gl > 0.08f && b.vx * b.vx + b.vy * b.vy < 30.f * 30.f) {
       float dx = b.x - CX, dy = b.y - CX;
       float d = sqrtf(dx * dx + dy * dy);
@@ -279,8 +279,8 @@ int Balls::clockSig() const {
   if (tv.tv_sec < 1700000000) return -1;
   struct tm tm;
   localtime_r(&tv.tv_sec, &tm);
-  // Meio segundo: os dois-pontos "respiram" enquanto as bolas estao paradas,
-  // sem redesenhar a 30 fps.
+  // Half a second: the colon "breathes" while the balls are still,
+  // without redrawing at 30 fps.
   int half = tv.tv_usec < 500000 ? 0 : 1;
   return (tm.tm_hour * 60 + tm.tm_min) * 2 + half;
 }
@@ -349,7 +349,7 @@ bool Balls::draw(LGFX_Sprite& spr, uint32_t bg, uint32_t ink, uint32_t accent, u
   simulate();
   int sig = clockSig();
   bool clock = sig != _sig;
-  // Acordou, ainda rola, ou a hora (e os dois-pontos) mudou.
+  // Woke up, still rolling, or the time (and the colon) changed.
   bool need = force || !_painted || !wasAsleep || !_asleep || clock;
   if (!need) return false;
   paint(spr, bg, ink, accent, muted);

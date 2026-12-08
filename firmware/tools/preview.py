@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Gera PNGs de cada expressao e reacao, espelhando src/face.cpp (mesmas
-constantes e primitivas). Uso: python3 tools/preview.py [pasta_saida]"""
+"""Generates PNGs of each expression and reaction, mirroring src/face.cpp (same
+constants and primitives). Usage: python3 tools/preview.py [output_dir]"""
 import math, sys, os
 from PIL import Image, ImageDraw, ImageFont
 
-S = 4                       # supersampling p/ bordas suaves
+S = 4                       # supersampling for smooth edges
 CX = 120
 NAMES = ["idle", "happy", "thinking", "listening", "talking", "sleeping", "sad"]
 RX_NAMES = ["happy", "surprised", "giggle", "wink", "hearts", "dizzy", "tongue", "angry", "yawn"]
-# eyeW eyeH eyeY eyeGap radius lookX lookY happy sad blush mouth  (igual kTargets)
+# eyeW eyeH eyeY eyeGap radius lookX lookY happy sad blush mouth  (same as kTargets)
 T = {
     "idle":      (46, 66, 98, 42, 20, 0, 0, 0, 0, 0, 0),
     "happy":     (50, 62, 96, 42, 22, 0, 0, 1, 0, 1, 1),
@@ -160,7 +160,7 @@ def frame(p, pal, *, name=None, reaction=None, caption="", offline=False, clock=
         happy_l = happy_r = p["happy"]
         open_l = open_r = 1.0
         if reaction == "wink":
-            open_l, happy_l = 1.0, 1.0  # olho esquerdo piscando (arco)
+            open_l, happy_l = 1.0, 1.0  # left eye blinking (arc)
         eye(d, pal, p, lx, y, -1, open_l, happy_l)
         eye(d, pal, p, rx, y, +1, open_r, happy_r)
 
@@ -252,7 +252,7 @@ def frame(p, pal, *, name=None, reaction=None, caption="", offline=False, clock=
 
     img = img.resize((240, 240), Image.LANCZOS)
     out = Image.new("RGB", (280, 280), "#2A2733" if not pal["bg"] == 0x16141E else "#0E0C14")
-    # moldura: fundo da folha um pouco mais escuro que o tema
+    # frame: sheet background slightly darker than the theme
     out = Image.new("RGB", (280, 280), "#0E0C14" if pal["bg"] == 0x16141E else "#2A2733")
     mask = Image.new("L", (240 * S, 240 * S), 0)
     ImageDraw.Draw(mask).ellipse([0, 0, 240 * S - 1, 240 * S - 1], fill=255)
@@ -283,7 +283,7 @@ def sheet(tiles, cols, bg, label_fill="#EDE9FE"):
 
 
 # ------------------------------------------------------------- watchface
-# ESPELHA Face::drawWatch em src/face.cpp (mesmas medidas).
+# MIRRORS Face::drawWatch in src/face.cpp (same measurements).
 WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "s\u00e1b", "dom"]   # datetime.weekday()
 MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 
@@ -311,7 +311,7 @@ def watch_frame(pal, *, hh="19", mm="05", sec=38.4, date=(2, 18, 11), expr="idle
     circle(d, hx, hy, 6, pal["ACCENT"])
     circle(d, hx, hy, 2, pal["BG"])
 
-    # mini rosto (k = 0.30)
+    # mini face (k = 0.30)
     p = params_of(T, expr)
     k = 0.30
     mp = dict(p)
@@ -335,7 +335,7 @@ def watch_frame(pal, *, hh="19", mm="05", sec=38.4, date=(2, 18, 11), expr="idle
         d.text((x + wh + b, s(130)), ":", font=f, fill=pal["ACCENT"], anchor="ls")
         d.text((x + wh + wc + b, s(132)), mm, font=f, fill=pal["INK"], anchor="ls")
 
-    # data pt-BR
+    # date in pt-BR
     wd_i, day, mon = date
     f2 = ImageFont.truetype(FONT_DIR + "DejaVuSans.ttf", s(15))
     wd, rest = WEEKDAYS[wd_i], ", %d %s" % (day, MONTHS[mon - 1])
@@ -391,7 +391,7 @@ if __name__ == "__main__":
         tiles.append((n, im))
     sheet(tiles, 3, "#1A1822").save(f"{outdir}/todas.png")
 
-    # tema escuro
+    # dark theme
     dark_tiles = []
     for n in NAMES:
         im = render(n, dark=True)
@@ -401,9 +401,9 @@ if __name__ == "__main__":
     dark_tiles.append(("offline", render("idle", offline=True, dark=True)))
     dark_tiles.append(("idle_relogio", render("idle", clock="19:05", dark=True)))
     sheet(dark_tiles, 3, "#0B0A10", "#EDE9FE").save(f"{outdir}/todas_dark.png")
-    render("idle", dark=True).save(f"{outdir}/idle_dark.png")  # ja salvo no loop, ok
+    render("idle", dark=True).save(f"{outdir}/idle_dark.png")  # already saved in the loop, ok
 
-    # reacoes (toque / config.reaction)
+    # reactions (tap / config.reaction)
     rx_tiles = []
     for n in RX_NAMES:
         im = render_rx(n)
@@ -414,7 +414,7 @@ if __name__ == "__main__":
     for n, im in rx_dark:
         im.save(f"{outdir}/rx_{n}_dark.png")
     sheet(rx_dark, 3, "#0B0A10").save(f"{outdir}/reacoes_dark.png")
-    # watchface (arrastar para o lado)
+    # watch face (swipe sideways)
     render_watch().save(f"{outdir}/watch_light.png")
     render_watch(dark=True).save(f"{outdir}/watch_dark.png")
     w_tiles = [
@@ -427,18 +427,18 @@ if __name__ == "__main__":
     w_tiles[2][1].save(f"{outdir}/watch_recado.png")
     w_tiles[3][1].save(f"{outdir}/watch_offline.png")
     sheet(w_tiles, 2, "#1A1822").save(f"{outdir}/watch.png")
-    # anel do uso semanal (0.5.0)
+    # weekly usage ring (0.5.0)
     u_light = render("idle", usage=8.2)
     u_dark = render("idle", usage=8.2, dark=True)
     u_light.save(f"{outdir}/usage_ring_light.png")
     u_dark.save(f"{outdir}/usage_ring_dark.png")
     u_tiles = [
-        ("claro 8%", u_light),
-        ("escuro 8%", u_dark),
-        ("atualizando (toque duplo)", render("idle", usage=8.2, usage_busy=True, usage_note="atualizando uso...")),
-        ("82% + relogio", render("idle", usage=82, clock="19:05")),
-        ("escuro 93%", render("idle", usage=93.4, dark=True)),
-        ("com legenda", render("talking", usage=8.2, caption="Oi Leo! Seu DAS vence dia 20.", dark=True)),
+        ("light 8%", u_light),
+        ("dark 8%", u_dark),
+        ("updating (double tap)", render("idle", usage=8.2, usage_busy=True, usage_note="atualizando uso...")),
+        ("82% + clock", render("idle", usage=82, clock="19:05")),
+        ("dark 93%", render("idle", usage=93.4, dark=True)),
+        ("with caption", render("talking", usage=8.2, caption="Oi Leo! Seu DAS vence dia 20.", dark=True)),
     ]
     sheet(u_tiles, 3, "#1A1822").save(f"{outdir}/usage_ring.png")
     print("ok:", outdir)

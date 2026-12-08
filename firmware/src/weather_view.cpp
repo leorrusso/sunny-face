@@ -1,5 +1,5 @@
-// Tela de previsao (0.7.0). Overlay sobre o relogio: temperatura, icone e min/max.
-// Mesma paleta do rosto (creme / tinta / destaque). Servidor manda o rotulo pt-BR.
+// Forecast screen (0.7.0). Overlay on the watch face: temperature, icon, and min/max.
+// Same palette as the face (cream / ink / accent). The server sends the pt-BR label.
 #include "face.h"
 #include <math.h>
 #include <stdio.h>
@@ -87,7 +87,7 @@ void Face::showWeather(uint32_t now) {
   _wOpened = nz(now);
   armWeather(now, 20000);
   cancelReaction();
-  if (!was) snapshotForSlide(-1, now);  // entra pela esquerda, como a notificacao
+  if (!was) snapshotForSlide(-1, now);  // enters from the left, like the notification
 }
 
 void Face::hideWeather(uint32_t now) {
@@ -101,7 +101,7 @@ bool Face::weatherExpired(uint32_t now) const {
 }
 
 bool Face::weatherTapCloses(uint32_t now) const {
-  // 500 ms: o segundo toque de um duplo no relogio nao fecha na hora.
+  // 500 ms: the second tap of a double tap on the watch face does not close it immediately.
   return _wOn && (int32_t)(now - _wOpened) >= 500;
 }
 
